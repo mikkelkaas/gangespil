@@ -319,11 +319,11 @@
 
         .firework {
             position: fixed;
-            width: 4px;
-            height: 4px;
+            width: 12px;
+            height: 12px;
             border-radius: 50%;
             pointer-events: none;
-            z-index: 9999;
+            z-index: 999;
         }
 
         @keyframes fireworkExplode {
@@ -331,8 +331,12 @@
                 transform: translate(0, 0) scale(1);
                 opacity: 1;
             }
+            70% {
+                transform: translate(var(--tx), var(--ty)) scale(1);
+                opacity: 1;
+            }
             100% {
-                transform: translate(var(--tx), var(--ty)) scale(0);
+                transform: translate(var(--tx), var(--ty)) scale(0.5);
                 opacity: 0;
             }
         }
@@ -646,13 +650,13 @@
 
         function createFireworks() {
             const colors = ['#ff6b6b', '#f582ae', '#8bd3dd', '#a7ff83', '#ffd93d', '#6bcf7f'];
-            const fireworkCount = 15;
+            const fireworkCount = 20;
 
             for (let i = 0; i < fireworkCount; i++) {
                 setTimeout(() => {
                     const x = Math.random() * window.innerWidth;
                     const y = Math.random() * window.innerHeight;
-                    const particles = 30;
+                    const particles = 40;
 
                     for (let j = 0; j < particles; j++) {
                         const particle = document.createElement('div');
@@ -662,19 +666,20 @@
                         particle.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
 
                         const angle = (Math.PI * 2 * j) / particles;
-                        const velocity = 50 + Math.random() * 100;
+                        const velocity = 150 + Math.random() * 200;
                         const tx = Math.cos(angle) * velocity;
                         const ty = Math.sin(angle) * velocity;
 
                         particle.style.setProperty('--tx', tx + 'px');
                         particle.style.setProperty('--ty', ty + 'px');
-                        particle.style.animation = 'fireworkExplode 1s ease-out forwards';
+                        particle.style.animation = 'fireworkExplode 2.5s ease-out forwards';
 
                         document.body.appendChild(particle);
 
-                        setTimeout(() => particle.remove(), 1000);
+                        // Remove after animation completes
+                        setTimeout(() => particle.remove(), 2500);
                     }
-                }, i * 200);
+                }, i * 300);
             }
         }
 
