@@ -246,6 +246,53 @@
             border: 6px solid #001858;
             padding: 15px;
             box-shadow: 8px 8px 0 #001858;
+            margin-bottom: 20px;
+        }
+
+        .stars-container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            justify-content: center;
+            padding: 20px;
+            background-color: #fef6e4;
+            border: 6px solid #001858;
+            margin-bottom: 20px;
+            box-shadow: 8px 8px 0 #001858;
+            min-height: 80px;
+            align-items: center;
+        }
+
+        .star {
+            font-size: 3rem;
+            animation: starPop 0.5s ease-out;
+        }
+
+        @keyframes starPop {
+            0% {
+                transform: scale(0) rotate(0deg);
+            }
+            50% {
+                transform: scale(1.2) rotate(180deg);
+            }
+            100% {
+                transform: scale(1) rotate(360deg);
+            }
+        }
+
+        .reset-button {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .reset-button button {
+            background-color: #ff6b6b;
+            padding: 15px 30px;
+            font-size: 1.2rem;
+        }
+
+        .reset-button button:hover {
+            background-color: #ff5252;
         }
 
         .toggle-tables {
@@ -338,6 +385,14 @@
                 Rigtige: <span id="correct">0</span> | Forkerte: <span id="wrong">0</span>
             </div>
 
+            <div class="stars-container" id="starsContainer">
+                <div style="color: #001858; font-weight: bold; font-size: 1.2rem;">Stjerner:</div>
+            </div>
+
+            <div class="reset-button">
+                <button onclick="resetProgress()">Nulstil Fremskridt</button>
+            </div>
+
             <div class="question">
                 <div class="numbers">
                     <span id="num1">5</span> × <span id="num2">7</span> = ?
@@ -399,6 +454,58 @@
         let num1, num2, correctAnswer;
         let correctCount = 0;
         let wrongCount = 0;
+        let stars = 0;
+
+        // Load progress from localStorage
+        function loadProgress() {
+            const saved = localStorage.getItem('gangetabelProgress');
+            if (saved) {
+                const progress = JSON.parse(saved);
+                correctCount = progress.correctCount || 0;
+                wrongCount = progress.wrongCount || 0;
+                stars = progress.stars || 0;
+                document.getElementById('correct').textContent = correctCount;
+                document.getElementById('wrong').textContent = wrongCount;
+                updateStarsDisplay();
+            }
+        }
+
+        // Save progress to localStorage
+        function saveProgress() {
+            const progress = {
+                correctCount: correctCount,
+                wrongCount: wrongCount,
+                stars: stars
+            };
+            localStorage.setItem('gangetabelProgress', JSON.stringify(progress));
+        }
+
+        // Reset progress
+        function resetProgress() {
+            if (confirm('Er du sikker på, at du vil nulstille alle fremskridt?')) {
+                correctCount = 0;
+                wrongCount = 0;
+                stars = 0;
+                document.getElementById('correct').textContent = correctCount;
+                document.getElementById('wrong').textContent = wrongCount;
+                updateStarsDisplay();
+                saveProgress();
+            }
+        }
+
+        // Update stars display
+        function updateStarsDisplay() {
+            const container = document.getElementById('starsContainer');
+            const label = container.querySelector('div');
+            container.innerHTML = '';
+            container.appendChild(label);
+            for (let i = 0; i < stars; i++) {
+                const star = document.createElement('span');
+                star.className = 'star';
+                star.textContent = '⭐';
+                container.appendChild(star);
+            }
+        }
 
         // Lock controls
         document.getElementById('lockNum1').addEventListener('change', function() {
@@ -483,6 +590,14 @@
                 modalImage.alt = 'Rigtigt!';
                 correctCount++;
                 document.getElementById('correct').textContent = correctCount;
+                
+                // Check if earned a star (every 10 correct answers)
+                if (correctCount % 10 === 0) {
+                    stars++;
+                    updateStarsDisplay();
+                }
+                
+                saveProgress();
                 modal.classList.add('show');
                 createFireworks();
             } else {
@@ -492,6 +607,7 @@
                 modalImage.alt = 'Forkert!';
                 wrongCount++;
                 document.getElementById('wrong').textContent = wrongCount;
+                saveProgress();
                 modal.classList.add('show');
             }
         }
@@ -556,6 +672,7 @@
         });
 
         // Initialize game
+        loadProgress();
         generateQuestion();
         document.getElementById('answer').focus();
     </script>
