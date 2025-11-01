@@ -541,7 +541,11 @@
         // Enter key to submit
         document.getElementById('answer').addEventListener('keypress', function(e) {
             if (e.key === 'Enter') {
-                checkAnswer();
+                const modal = document.getElementById('feedbackModal');
+                if (!modal.classList.contains('show')) {
+                    e.preventDefault();
+                    checkAnswer();
+                }
             }
         });
 
@@ -611,6 +615,7 @@
                 }
                 
                 saveProgress();
+                document.getElementById('answer').blur();
                 modal.classList.add('show');
                 createFireworks();
             } else {
@@ -621,6 +626,7 @@
                 wrongCount++;
                 document.getElementById('wrong').textContent = wrongCount;
                 saveProgress();
+                document.getElementById('answer').blur();
                 modal.classList.add('show');
             }
         }
@@ -680,6 +686,16 @@
         // Close modal when clicking outside
         document.getElementById('feedbackModal').addEventListener('click', function(e) {
             if (e.target === this) {
+                closeModal();
+            }
+        });
+
+        // Close modal with Enter key (only when modal button or outside input has focus)
+        document.addEventListener('keydown', function(e) {
+            const modal = document.getElementById('feedbackModal');
+            const answerInput = document.getElementById('answer');
+            if (e.key === 'Enter' && modal.classList.contains('show') && document.activeElement !== answerInput) {
+                e.preventDefault();
                 closeModal();
             }
         });
