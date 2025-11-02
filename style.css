@@ -316,7 +316,7 @@ button:active {
     height: 12px;
     border-radius: 50%;
     pointer-events: none;
-    z-index: 999;
+    z-index: 1001;
 }
 
 @keyframes fireworkExplode {
