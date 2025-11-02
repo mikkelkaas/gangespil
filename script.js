@@ -43,6 +43,7 @@ let num1, num2, correctAnswer;
 let correctCount = 0;
 let wrongCount = 0;
 let stars = 0;
+let fireworkTimeouts = [];
 
 // Load progress from localStorage
 function loadProgress() {
@@ -211,8 +212,14 @@ function checkAnswer() {
 function closeModal() {
     const modal = document.getElementById('feedbackModal');
     modal.classList.remove('show');
+    
+    // Clear all pending firework timeouts
+    fireworkTimeouts.forEach(timeout => clearTimeout(timeout));
+    fireworkTimeouts = [];
+    
     // Remove all fireworks
     document.querySelectorAll('.firework').forEach(fw => fw.remove());
+    
     if (document.getElementById('modalContent').classList.contains('correct')) {
         generateQuestion();
         document.getElementById('answer').focus();
@@ -226,7 +233,7 @@ function createFireworks() {
     const fireworkCount = 20;
 
     for (let i = 0; i < fireworkCount; i++) {
-        setTimeout(() => {
+        const timeoutId = setTimeout(() => {
             const x = Math.random() * window.innerWidth;
             const y = Math.random() * window.innerHeight;
             const particles = 40;
@@ -253,6 +260,8 @@ function createFireworks() {
                 setTimeout(() => particle.remove(), 2500);
             }
         }, i * 300);
+        
+        fireworkTimeouts.push(timeoutId);
     }
 }
 
