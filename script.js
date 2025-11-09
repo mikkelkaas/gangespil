@@ -179,7 +179,7 @@ function checkAnswer() {
     if (userAnswer === correctAnswer) {
         modalContent.className = 'modal-content correct';
         modalMessage.textContent = correctMessages[Math.floor(Math.random() * correctMessages.length)];
-        const rightImageNum = Math.floor(Math.random() * 4 + 1;
+        const rightImageNum = Math.floor(Math.random() * 4) + 1;
         modalImage.src = `right${rightImageNum}.jpg`;
         modalImage.alt = 'Rigtigt!';
         correctCount++;
