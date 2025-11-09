@@ -179,7 +179,7 @@ function checkAnswer() {
     if (userAnswer === correctAnswer) {
         modalContent.className = 'modal-content correct';
         modalMessage.textContent = correctMessages[Math.floor(Math.random() * correctMessages.length)];
-        const rightImageNum = Math.floor(Math.random() * 3) + 1;
+        const rightImageNum = Math.floor(Math.random() * 4 + 1;
         modalImage.src = `right${rightImageNum}.jpg`;
         modalImage.alt = 'Rigtigt!';
         correctCount++;
@@ -198,7 +198,7 @@ function checkAnswer() {
     } else {
         modalContent.className = 'modal-content wrong';
         modalMessage.textContent = wrongMessages[Math.floor(Math.random() * wrongMessages.length)];
-        const wrongImageNum = Math.floor(Math.random() * 3) + 1;
+        const wrongImageNum = Math.floor(Math.random() * 4) + 1;
         modalImage.src = `wrong${wrongImageNum}.jpg`;
         modalImage.alt = 'Forkert!';
         wrongCount++;
