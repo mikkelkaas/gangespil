@@ -7,7 +7,7 @@ const correctMessages = [
     "Ja! Det var rigtigt! Du er skarp! ✨",
     "Sejt! Du regner som en computer! 🚀",
     "Spot on! Du er sej! 🎯",
-    "Korrekt! Du er en gangetabel-mester! 👑",
+    "Korrekt! Du er en matematik-mester! 👑",
     "Vildt godt! Fortsæt sådan! 🌟",
     "Det var rigtigt! Du er en haj! 🦈",
     "Du er et geni!",
@@ -44,6 +44,20 @@ let correctCount = 0;
 let wrongCount = 0;
 let stars = 0;
 let fireworkTimeouts = [];
+let gameMode = 'multiplication'; // 'multiplication', 'addition', 'subtraction'
+let difficultyLevel = 1; // 1 = Nem, 2 = Mellem, 3 = Svær
+
+const modeTitles = {
+    multiplication: '🧮 Gangetabel-spil 🧮',
+    addition: '➕ Plus-spil ➕',
+    subtraction: '➖ Minus-spil ➖'
+};
+
+const modeOperators = {
+    multiplication: '×',
+    addition: '+',
+    subtraction: '−'
+};
 
 // Load progress from localStorage
 function loadProgress() {
@@ -96,6 +110,44 @@ function updateStarsDisplay() {
     }
 }
 
+// Switch game mode
+function switchMode(mode) {
+    gameMode = mode;
+
+    // Update active button
+    document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelector(`.mode-btn[data-mode="${mode}"]`).classList.add('active');
+
+    // Update title and operator
+    document.getElementById('gameTitle').textContent = modeTitles[mode];
+    document.getElementById('operator').textContent = modeOperators[mode];
+
+    // Show/hide lock controls (only for multiplication)
+    document.getElementById('lockControls').style.display = mode === 'multiplication' ? 'flex' : 'none';
+
+    // Show/hide helper tables (only for multiplication)
+    document.getElementById('toggleTablesSection').style.display = mode === 'multiplication' ? 'block' : 'none';
+    document.getElementById('tablesContainer').classList.add('hidden');
+
+    // Show/hide difficulty selector (only for addition/subtraction)
+    document.getElementById('difficultySelector').style.display = mode === 'multiplication' ? 'none' : 'flex';
+
+    generateQuestion();
+    document.getElementById('answer').focus();
+}
+
+// Set difficulty level
+function setDifficulty(level) {
+    difficultyLevel = level;
+
+    // Update active button
+    document.querySelectorAll('.diff-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelector(`.diff-btn[data-level="${level}"]`).classList.add('active');
+
+    generateQuestion();
+    document.getElementById('answer').focus();
+}
+
 // Lock controls
 document.getElementById('lockNum1').addEventListener('change', function() {
     document.getElementById('lockValue1').disabled = !this.checked;
@@ -126,6 +178,25 @@ document.getElementById('answer').addEventListener('keypress', function(e) {
 });
 
 function generateQuestion() {
+    if (gameMode === 'multiplication') {
+        generateMultiplicationQuestion();
+    } else if (gameMode === 'addition') {
+        generateAdditionQuestion();
+    } else {
+        generateSubtractionQuestion();
+    }
+
+    document.getElementById('operator').textContent = modeOperators[gameMode];
+    document.getElementById('num1').textContent = num1;
+    document.getElementById('num2').textContent = num2;
+    document.getElementById('answer').value = '';
+
+    if (gameMode === 'multiplication') {
+        displayTables();
+    }
+}
+
+function generateMultiplicationQuestion() {
     const lock1 = document.getElementById('lockNum1').checked;
     const lock2 = document.getElementById('lockNum2').checked;
 
@@ -142,12 +213,45 @@ function generateQuestion() {
     }
 
     correctAnswer = num1 * num2;
-    
-    document.getElementById('num1').textContent = num1;
-    document.getElementById('num2').textContent = num2;
-    document.getElementById('answer').value = '';
-    
-    displayTables();
+}
+
+function generateAdditionQuestion() {
+    if (difficultyLevel === 1) {
+        // Nem: sum ≤ 10, numbers 1-9
+        num1 = Math.floor(Math.random() * 9) + 1; // 1-9
+        const maxNum2 = 10 - num1;
+        num2 = Math.floor(Math.random() * maxNum2) + 1; // 1 to (10-num1)
+    } else if (difficultyLevel === 2) {
+        // Mellem: numbers 1-10, sum up to 20
+        num1 = Math.floor(Math.random() * 10) + 1; // 1-10
+        num2 = Math.floor(Math.random() * 10) + 1; // 1-10
+    } else {
+        // Svær: numbers 1-19, sum ≤ 20
+        num1 = Math.floor(Math.random() * 19) + 1; // 1-19
+        const maxNum2 = Math.min(19, 20 - num1);
+        num2 = Math.floor(Math.random() * maxNum2) + 1; // 1 to min(19, 20-num1)
+    }
+
+    correctAnswer = num1 + num2;
+}
+
+function generateSubtractionQuestion() {
+    if (difficultyLevel === 1) {
+        // Nem: both numbers ≤ 10, result ≥ 0
+        num1 = Math.floor(Math.random() * 10) + 1; // 1-10
+        num2 = Math.floor(Math.random() * num1) + 1; // 1 to num1 (so result ≥ 0)
+    } else if (difficultyLevel === 2) {
+        // Mellem: num1 up to 20, num2 1-10, result ≥ 0
+        num2 = Math.floor(Math.random() * 10) + 1; // 1-10
+        num1 = num2 + Math.floor(Math.random() * 10); // num2 to num2+9 (result 0-9, num1 up to 19)
+        num1 = Math.min(num1, 20); // cap at 20
+    } else {
+        // Svær: numbers 1-20, result ≥ 0
+        num1 = Math.floor(Math.random() * 20) + 1; // 1-20
+        num2 = Math.floor(Math.random() * num1) + 1; // 1 to num1 (so result ≥ 0)
+    }
+
+    correctAnswer = num1 - num2;
 }
 
 function displayTables() {
