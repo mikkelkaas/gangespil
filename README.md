@@ -41,7 +41,7 @@ Vil du øve en bestemt gangetabel? Lås ét af tallene! For eksempel, lås tal 1
 ### ⭐ Stjerner & Fremskridt
 - Optjen en ⭐ for hver 10 rigtige svar
 - Score og stjerner gemmes automatisk i browseren (localStorage)
-- Nulstil fremskridt når som helst
+- Nulstil score når som helst
 
 ### 🎆 Fyrværkeri!
 Svar rigtigt og bliv belønnet med et farverigt fyrværkeri-show på hele skærmen!
