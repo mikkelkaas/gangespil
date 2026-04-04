@@ -3,15 +3,28 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GangetabelSpil</title>
+    <title>MatematikSpil</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <div class="container">
-        <h1>🧮 Gangetabel-spil 🧮</h1>
-        
+        <h1 id="gameTitle">🧮 Gangetabel-spil 🧮</h1>
+
+        <div class="mode-selector">
+            <button class="mode-btn active" data-mode="multiplication" onclick="switchMode('multiplication')">✖️ Gangespil</button>
+            <button class="mode-btn" data-mode="addition" onclick="switchMode('addition')">➕ Plusspil</button>
+            <button class="mode-btn" data-mode="subtraction" onclick="switchMode('subtraction')">➖ Minusspil</button>
+        </div>
+
+        <div class="difficulty-selector" id="difficultySelector" style="display: none;">
+            <span class="difficulty-label">Sværhedsgrad:</span>
+            <button class="diff-btn active" data-level="1" onclick="setDifficulty(1)">🖐️ Nem (til 10)</button>
+            <button class="diff-btn" data-level="2" onclick="setDifficulty(2)">💪 Mellem (til 20)</button>
+            <button class="diff-btn" data-level="3" onclick="setDifficulty(3)">🧠 Svær (store tal)</button>
+        </div>
+
         <div class="game-area">
-            <div class="lock-controls">
+            <div class="lock-controls" id="lockControls">
                 <div class="lock-option">
                     <input type="checkbox" id="lockNum1">
                     <label for="lockNum1">Lås tal 1:</label>
@@ -38,7 +51,7 @@
 
             <div class="question">
                 <div class="numbers">
-                    <span id="num1">5</span> × <span id="num2">7</span> = ?
+                    <span id="num1">5</span> <span id="operator">×</span> <span id="num2">7</span> = ?
                 </div>
                 <div class="answer-input">
                     <input type="number" id="answer" placeholder="?">
@@ -46,7 +59,7 @@
                 </div>
             </div>
 
-            <div class="toggle-tables">
+            <div class="toggle-tables" id="toggleTablesSection">
                 <button onclick="toggleTables()">Skjul/Vis Hjælpetabeller</button>
             </div>
 
