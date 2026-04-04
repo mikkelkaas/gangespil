@@ -132,6 +132,16 @@ function switchMode(mode) {
     // Show/hide difficulty selector (only for addition/subtraction)
     document.getElementById('difficultySelector').style.display = mode === 'multiplication' ? 'none' : 'flex';
 
+    // Show/hide 10'er-venner button (only for addition)
+    const tienerBtn = document.querySelector('.diff-btn[data-level="4"]');
+    tienerBtn.style.display = mode === 'addition' ? '' : 'none';
+
+    // Reset to level 1 if switching away from addition while on 10'er-venner
+    if (mode !== 'addition' && difficultyLevel === 4) {
+        setDifficulty(1);
+        return;
+    }
+
     generateQuestion();
     document.getElementById('answer').focus();
 }
@@ -188,8 +198,16 @@ function generateQuestion() {
 
     document.getElementById('operator').textContent = modeOperators[gameMode];
     document.getElementById('num1').textContent = num1;
-    document.getElementById('num2').textContent = num2;
     document.getElementById('answer').value = '';
+
+    if (gameMode === 'addition' && difficultyLevel === 4) {
+        // 10'er-venner: show "num1 + ? = 10"
+        document.getElementById('num2').textContent = '?';
+        document.getElementById('questionSuffix').textContent = '= 10';
+    } else {
+        document.getElementById('num2').textContent = num2;
+        document.getElementById('questionSuffix').textContent = '= ?';
+    }
 
     if (gameMode === 'multiplication') {
         displayTables();
@@ -225,14 +243,18 @@ function generateAdditionQuestion() {
         // Mellem: numbers 1-10, sum up to 20
         num1 = Math.floor(Math.random() * 10) + 1; // 1-10
         num2 = Math.floor(Math.random() * 10) + 1; // 1-10
-    } else {
+    } else if (difficultyLevel === 3) {
         // Svær: numbers 1-19, sum ≤ 20
         num1 = Math.floor(Math.random() * 19) + 1; // 1-19
         const maxNum2 = Math.min(19, 20 - num1);
         num2 = Math.floor(Math.random() * maxNum2) + 1; // 1 to min(19, 20-num1)
+    } else if (difficultyLevel === 4) {
+        // 10'er-venner: find the friend of 10
+        num1 = Math.floor(Math.random() * 9) + 1; // 1-9
+        num2 = 10 - num1;
     }
 
-    correctAnswer = num1 + num2;
+    correctAnswer = (difficultyLevel === 4) ? 10 - num1 : num1 + num2;
 }
 
 function generateSubtractionQuestion() {
