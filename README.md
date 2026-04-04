@@ -1,6 +1,8 @@
 # 🧮 MatematikSpil – Sjovt Matematik for Børn
 
 > **Et farverigt, interaktivt matematikspil til børn – med gang, plus og minus!**
+>
+> 🌐 **Live:** [gangespil.kaasfrich.dk](https://gangespil.kaasfrich.dk/)
 
 <p align="center">
   <img src="screenshots/gangespil.png" width="720" alt="Gangespil">
