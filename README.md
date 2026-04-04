@@ -1,12 +1,11 @@
 # 🧮 MatematikSpil – Sjovt Matematik for Børn
 
 > **Et farverigt, interaktivt matematikspil til børn – med gang, plus og minus!**
+>
+> 🌐 **Live:** [gangespil.kaasfrich.dk](https://gangespil.kaasfrich.dk/)
 
 <p align="center">
-  <img src="right1.jpg" width="120" alt="Rigtigt svar">
-  <img src="right2.jpg" width="120" alt="Godt klaret">
-  <img src="right3.jpg" width="120" alt="Stærkt!">
-  <img src="right4.jpg" width="120" alt="Perfekt!">
+  <img src="screenshots/gangespil.png" width="720" alt="Gangespil">
 </p>
 
 MatematikSpil er et browserspil bygget til at gøre matematik sjovt for børn. Det er skrevet i ren HTML, CSS og JavaScript – ingen frameworks, ingen afhængigheder – bare ren sjov og læring.
@@ -22,6 +21,11 @@ MatematikSpil er et browserspil bygget til at gøre matematik sjovt for børn. D
 | **✖️ Gangespil** | Øv gangetabellerne (1–10). Lås ét eller begge tal for at fokusere på en bestemt tabel. |
 | **➕ Plusspil** | Øv addition med tre sværhedsgrader. |
 | **➖ Minusspil** | Øv subtraktion med tre sværhedsgrader. |
+
+<p align="center">
+  <img src="screenshots/plusspil.png" width="360" alt="Plusspil">
+  <img src="screenshots/minusspil.png" width="360" alt="Minusspil">
+</p>
 
 ### 📊 Sværhedsgrader (Plus & Minus)
 
@@ -60,6 +64,10 @@ Virker på telefoner, tablets og computere med et fedt neo-brutalistisk design.
 
 ### 📋 Hjælpetabeller
 I gangespillet kan du vise/skjule gangetabellerne for begge tal – perfekt til at lære undervejs.
+
+<p align="center">
+  <img src="screenshots/hjælpetabeller.png" width="720" alt="Hjælpetabeller">
+</p>
 
 ---
 
@@ -116,13 +124,14 @@ npx serve .
 
 ```
 gangespil/
-├── index.html      # Hoved HTML-fil
-├── script.js       # Spilmekanik og logik
-├── style.css       # Neo-brutalistisk styling
-├── Dockerfile      # Docker-opsætning med nginx
-├── right1-4.jpg    # Billeder til rigtige svar
-├── wrong1-4.jpg    # Billeder til forkerte svar
-└── README.md       # Denne fil
+├── index.html        # Hoved HTML-fil
+├── script.js         # Spilmekanik og logik
+├── style.css         # Neo-brutalistisk styling
+├── Dockerfile        # Docker-opsætning med nginx
+├── screenshots/      # Screenshots til README
+├── right1-4.jpg      # Billeder til rigtige svar
+├── wrong1-4.jpg      # Billeder til forkerte svar
+└── README.md         # Denne fil
 ```
 
 ---
