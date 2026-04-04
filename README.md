@@ -18,9 +18,9 @@ MatematikSpil er et browserspil bygget til at gøre matematik sjovt for børn. D
 
 | Tilstand | Beskrivelse |
 |----------|-------------|
-| **✖️ Gangespil** | Øv gangetabellerne (1–10). Lås ét eller begge tal for at fokusere på en bestemt tabel. |
-| **➕ Plusspil** | Øv addition med tre sværhedsgrader. |
-| **➖ Minusspil** | Øv subtraktion med tre sværhedsgrader. |
+| **✖️ Gangespil** | Træn gangetabellerne (1–10). Lås ét eller begge tal for at fokusere på en bestemt tabel. |
+| **➕ Plusspil** | Træn addition med tre sværhedsgrader. |
+| **➖ Minusspil** | Træn subtraktion med tre sværhedsgrader. |
 
 <p align="center">
   <img src="screenshots/plusspil.png" width="360" alt="Plusspil">
