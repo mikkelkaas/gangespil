@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage: deploy.sh <image> <container_name> <domain> <npm_api_url> <npm_api_token>
+# Usage: deploy.sh <image> <container_name> <domain> <npm_api_url> <npm_user> <npm_password>
 IMAGE="$1"
 CONTAINER_NAME="$2"
 DOMAIN="$3"
 NPM_API_URL="$4"
-NPM_API_TOKEN="$5"
+NPM_USER="$5"
+NPM_PASSWORD="$6"
+
+# Generate a fresh NPM API token
+echo "==> Authenticating with NPM..."
+NPM_API_TOKEN=$(curl -sf -X POST \
+    -H "Content-Type: application/json" \
+    "${NPM_API_URL}/api/tokens" \
+    -d "{\"identity\": \"${NPM_USER}\", \"secret\": \"${NPM_PASSWORD}\"}" \
+    | jq -r '.token')
+
+if [ -z "${NPM_API_TOKEN}" ] || [ "${NPM_API_TOKEN}" = "null" ]; then
+    echo "ERROR: Failed to authenticate with NPM" >&2
+    exit 1
+fi
+echo "==> NPM authentication successful"
 
 echo "==> Deploying PR preview: ${CONTAINER_NAME} at ${DOMAIN}"
 
