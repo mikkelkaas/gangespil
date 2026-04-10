@@ -1440,11 +1440,10 @@ document.getElementById('lockValue2').addEventListener('change', generateQuestio
 // Enter key to submit
 document.getElementById('answer').addEventListener('keypress', function (e) {
     if (e.key === 'Enter') {
-        const modal = document.getElementById('feedbackModal');
-        if (!modal.classList.contains('show')) {
-            e.preventDefault();
-            checkAnswer();
-        }
+        // Don't submit if any modal is open
+        if (document.querySelector('.modal.show')) return;
+        e.preventDefault();
+        checkAnswer();
     }
 });
 
