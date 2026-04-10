@@ -948,7 +948,57 @@ button:active {
    ============================================================ */
 
 .player-content {
-    max-width: 400px;
+    max-width: 450px;
+}
+
+.player-list {
+    margin: 10px 0;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.player-list-entry {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 15px;
+    border: 3px solid var(--primary);
+    margin-bottom: 6px;
+    background-color: var(--bg);
+    cursor: pointer;
+    transition: all 0.1s;
+    font-weight: bold;
+}
+
+.player-list-entry:hover {
+    background-color: var(--secondary);
+}
+
+.player-list-entry.current {
+    background-color: var(--accent3);
+}
+
+.player-list-name {
+    font-size: 1.1rem;
+}
+
+.player-list-stats {
+    font-size: 0.8rem;
+    opacity: 0.7;
+}
+
+.player-new-section {
+    margin-top: 15px;
+    border-top: 3px solid var(--primary);
+    padding-top: 15px;
+}
+
+.player-sync-status {
+    font-size: 0.85rem;
+    text-align: center;
+    margin-top: 8px;
+    min-height: 1.2em;
+    opacity: 0.7;
 }
 
 .name-input {
@@ -961,7 +1011,7 @@ button:active {
     background: var(--white);
     color: var(--text);
     box-shadow: 4px 4px 0 var(--primary);
-    margin: 15px 0;
+    margin: 10px 0;
 }
 
 /* ============================================================

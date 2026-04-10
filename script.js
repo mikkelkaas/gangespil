@@ -224,9 +224,23 @@ async function apiPost(collection, data) {
     } catch (e) { return null; }
 }
 
+async function apiPut(collection, id, data) {
+    try {
+        const res = await fetch(`${API_BASE}/${collection}/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
+        });
+        return await res.json();
+    } catch (e) { return null; }
+}
+
 // ============================================================
-// Player Profile
+// Player Profile & Cloud Sync
 // ============================================================
+
+let cloudPlayerId = null; // MongoDB _id for current player
+let syncTimeout = null;
 
 function loadPlayerName() {
     const saved = localStorage.getItem('gangespil_player');
@@ -234,22 +248,142 @@ function loadPlayerName() {
         playerName = saved;
         document.getElementById('playerNameDisplay').textContent = playerName;
     }
+    cloudPlayerId = localStorage.getItem('gangespil_player_id') || null;
 }
 
-function editPlayerName() {
-    document.getElementById('playerNameInput').value = playerName;
+async function editPlayerName() {
+    document.getElementById('playerNameInput').value = '';
     document.getElementById('playerModal').classList.add('show');
     document.getElementById('playerNameInput').focus();
+    await refreshPlayerList();
 }
 
-function savePlayerName() {
-    const input = document.getElementById('playerNameInput').value.trim();
-    if (input) {
-        playerName = input;
-        localStorage.setItem('gangespil_player', playerName);
-        document.getElementById('playerNameDisplay').textContent = playerName;
+async function refreshPlayerList() {
+    const list = document.getElementById('playerList');
+    list.innerHTML = '<div class="player-sync-status">Henter spillere...</div>';
+    const players = await apiGet('gangespil_players');
+    list.innerHTML = '';
+    if (players.length === 0) {
+        list.innerHTML = '<div class="player-sync-status">Ingen spillere endnu</div>';
+        return;
     }
+    players.sort((a, b) => (b.correctCount || 0) - (a.correctCount || 0));
+    players.forEach(p => {
+        const entry = document.createElement('div');
+        entry.className = 'player-list-entry' + (p._id === cloudPlayerId ? ' current' : '');
+        entry.innerHTML = `
+            <span class="player-list-name">🧒 ${p.name}</span>
+            <span class="player-list-stats">${p.correctCount || 0} rigtige | ${p.stars || 0} ⭐</span>
+        `;
+        entry.onclick = () => switchToPlayer(p);
+        list.appendChild(entry);
+    });
+}
+
+async function savePlayerName() {
+    const input = document.getElementById('playerNameInput').value.trim();
+    if (!input) return;
+
+    // Save current player to cloud before switching
+    if (playerName && cloudPlayerId) {
+        await syncToCloud();
+    }
+
+    playerName = input;
+    localStorage.setItem('gangespil_player', playerName);
+    document.getElementById('playerNameDisplay').textContent = playerName;
+
+    // Check if this player already exists in the cloud
+    const players = await apiGet('gangespil_players');
+    const existing = players.find(p => p.name.toLowerCase() === playerName.toLowerCase());
+
+    if (existing) {
+        // Restore from cloud
+        await loadFromCloud(existing);
+        setSyncStatus('Hentet fra skyen!');
+    } else {
+        // Create new cloud profile
+        const result = await apiPost('gangespil_players', buildCloudProfile());
+        if (result && result._id) {
+            cloudPlayerId = result._id;
+        } else if (result && result.insertedId) {
+            cloudPlayerId = result.insertedId;
+        }
+        localStorage.setItem('gangespil_player_id', cloudPlayerId || '');
+        setSyncStatus('Ny spiller oprettet i skyen!');
+    }
+
     document.getElementById('playerModal').classList.remove('show');
+}
+
+async function switchToPlayer(cloudPlayer) {
+    // Save current player first
+    if (playerName && cloudPlayerId) {
+        await syncToCloud();
+    }
+
+    // Load the selected player
+    await loadFromCloud(cloudPlayer);
+    document.getElementById('playerModal').classList.remove('show');
+    setSyncStatus('');
+}
+
+function buildCloudProfile() {
+    return {
+        name: playerName,
+        correctCount, wrongCount, stars, streak, bestStreak,
+        bestTimeScore, modesPlayed, divisionCorrect, mixedCorrect,
+        dailiesCompleted, duelsWon,
+        weaknesses,
+        achievements: unlockedAchievements,
+        theme: currentTheme,
+        lastUpdated: new Date().toISOString()
+    };
+}
+
+async function loadFromCloud(cloudPlayer) {
+    playerName = cloudPlayer.name;
+    cloudPlayerId = cloudPlayer._id;
+    correctCount = cloudPlayer.correctCount || 0;
+    wrongCount = cloudPlayer.wrongCount || 0;
+    stars = cloudPlayer.stars || 0;
+    streak = cloudPlayer.streak || 0;
+    bestStreak = cloudPlayer.bestStreak || 0;
+    bestTimeScore = cloudPlayer.bestTimeScore || 0;
+    modesPlayed = cloudPlayer.modesPlayed || [];
+    divisionCorrect = cloudPlayer.divisionCorrect || 0;
+    mixedCorrect = cloudPlayer.mixedCorrect || 0;
+    dailiesCompleted = cloudPlayer.dailiesCompleted || 0;
+    duelsWon = cloudPlayer.duelsWon || 0;
+    weaknesses = cloudPlayer.weaknesses || {};
+    unlockedAchievements = cloudPlayer.achievements || [];
+    if (cloudPlayer.theme) applyTheme(cloudPlayer.theme);
+
+    localStorage.setItem('gangespil_player', playerName);
+    localStorage.setItem('gangespil_player_id', cloudPlayerId);
+    document.getElementById('playerNameDisplay').textContent = playerName;
+    document.getElementById('correct').textContent = correctCount;
+    document.getElementById('wrong').textContent = wrongCount;
+    updateStarsDisplay();
+    updateStreakDisplay();
+    saveProgress();
+}
+
+async function syncToCloud() {
+    if (!playerName || !cloudPlayerId) return;
+    await apiPut('gangespil_players', cloudPlayerId, buildCloudProfile());
+}
+
+// Debounced cloud sync — runs 3s after last saveProgress call
+function scheduleSyncToCloud() {
+    if (!playerName || !cloudPlayerId) return;
+    if (syncTimeout) clearTimeout(syncTimeout);
+    syncTimeout = setTimeout(() => syncToCloud(), 3000);
+}
+
+function setSyncStatus(msg) {
+    const el = document.getElementById('syncStatus');
+    if (el) el.textContent = msg;
 }
 
 // ============================================================
@@ -349,6 +483,7 @@ function saveProgress() {
     localStorage.setItem('gangetabelProgress', JSON.stringify(progress));
     localStorage.setItem('gangespil_weaknesses', JSON.stringify(weaknesses));
     localStorage.setItem('gangespil_achievements', JSON.stringify(unlockedAchievements));
+    scheduleSyncToCloud();
 }
 
 function resetProgress() {
