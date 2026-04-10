@@ -1,26 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage: teardown.sh <container_name> <domain> <npm_api_url> <npm_user> <npm_password>
+# Usage: teardown.sh <container_name> <domain> <npm_api_url> <npm_api_token>
 CONTAINER_NAME="$1"
 DOMAIN="$2"
 NPM_API_URL="$3"
-NPM_USER="$4"
-NPM_PASSWORD="$5"
-
-# Generate a fresh NPM API token
-echo "==> Authenticating with NPM..."
-NPM_API_TOKEN=$(curl -sf -X POST \
-    -H "Content-Type: application/json" \
-    "${NPM_API_URL}/api/tokens" \
-    -d "{\"identity\": \"${NPM_USER}\", \"secret\": \"${NPM_PASSWORD}\"}" \
-    | jq -r '.token')
-
-if [ -z "${NPM_API_TOKEN}" ] || [ "${NPM_API_TOKEN}" = "null" ]; then
-    echo "ERROR: Failed to authenticate with NPM" >&2
-    exit 1
-fi
-echo "==> NPM authentication successful"
+NPM_API_TOKEN="$4"
 
 echo "==> Tearing down PR preview: ${CONTAINER_NAME}"
 

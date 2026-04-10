@@ -50,13 +50,25 @@ jobs:
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           script: |
+            # Generate a fresh NPM API token (they expire after a few days)
+            echo "==> Authenticating with NPM..."
+            NPM_TOKEN=$(curl -sf -X POST \
+              -H "Content-Type: application/json" \
+              "${{ secrets.NPM_API_URL }}/api/tokens" \
+              -d '{"identity": "${{ secrets.NPM_USER }}", "secret": "${{ secrets.NPM_PASSWORD }}"}' \
+              | jq -r '.token')
+            if [ -z "$NPM_TOKEN" ] || [ "$NPM_TOKEN" = "null" ]; then
+              echo "ERROR: Failed to get NPM token" >&2
+              exit 1
+            fi
+            echo "==> NPM authentication successful"
+
             /opt/pr-preview/deploy.sh \
               "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:pr-${{ env.PR_NUMBER }}" \
               "${{ env.CONTAINER_NAME }}" \
               "${{ env.PREVIEW_DOMAIN }}" \
               "${{ secrets.NPM_API_URL }}" \
-              "${{ secrets.NPM_USER }}" \
-              "${{ secrets.NPM_PASSWORD }}"
+              "$NPM_TOKEN"
 
       - name: Comment PR with preview URL
         uses: marocchino/sticky-pull-request-comment@v2
@@ -77,9 +89,19 @@ jobs:
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           script: |
+            # Generate a fresh NPM API token (they expire after a few days)
+            NPM_TOKEN=$(curl -sf -X POST \
+              -H "Content-Type: application/json" \
+              "${{ secrets.NPM_API_URL }}/api/tokens" \
+              -d '{"identity": "${{ secrets.NPM_USER }}", "secret": "${{ secrets.NPM_PASSWORD }}"}' \
+              | jq -r '.token')
+            if [ -z "$NPM_TOKEN" ] || [ "$NPM_TOKEN" = "null" ]; then
+              echo "ERROR: Failed to get NPM token" >&2
+              exit 1
+            fi
+
             /opt/pr-preview/teardown.sh \
               "${{ env.CONTAINER_NAME }}" \
               "${{ env.PREVIEW_DOMAIN }}" \
               "${{ secrets.NPM_API_URL }}" \
-              "${{ secrets.NPM_USER }}" \
-              "${{ secrets.NPM_PASSWORD }}"
+              "$NPM_TOKEN"
