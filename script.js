@@ -2,7 +2,7 @@
 // Constants & Configuration
 // ============================================================
 
-const API_BASE = 'https://cruttelut.sitedev.dk/rest';
+const API_BASE = 'https://cruttelut.kaasfrich.dk/rest';
 
 const correctMessages = [
     "Fantastisk! Du er en matematikstjerne! ⭐",
@@ -95,6 +95,8 @@ const modeOperators = {
 // ============================================================
 
 let num1, num2, correctAnswer;
+let currentOp = 'multiplication'; // operation of the question on screen
+let currentFriends = false;       // is the question a 10'er-venner question?
 let correctCount = 0;
 let wrongCount = 0;
 let stars = 0;
@@ -110,7 +112,7 @@ let currentTheme = 'default';
 // Special mode state
 let specialMode = null; // null, 'time', 'daily', 'duel'
 let timerInterval = null;
-let timerSeconds = 60;
+let timeDeadline = 0;
 let timeScore = 0;
 let bestTimeScore = 0;
 
@@ -119,6 +121,8 @@ let dailyQuestions = [];
 let dailyIndex = 0;
 let dailyCorrect = 0;
 let dailyStartTime = 0;
+let dailyDate = '';      // the date the running daily challenge belongs to
+let lastDailyDate = '';  // last date a daily challenge was completed (YYYY-MM-DD)
 
 // Duel state
 let duelPlayers = ['', ''];
@@ -126,7 +130,6 @@ let duelScores = [0, 0];
 let duelCurrentPlayer = 0;
 let duelRound = 0;
 let duelTotalRounds = 10;
-let duelQuestionsPerPlayer = 5;
 
 // Weakness tracking
 let weaknesses = {};
@@ -138,6 +141,7 @@ let divisionCorrect = 0;
 let mixedCorrect = 0;
 let dailiesCompleted = 0;
 let duelsWon = 0;
+let resetAt = 0; // when progress was last reset; lets a reset win when devices sync
 
 // Sound system
 let audioCtx = null;
@@ -205,14 +209,37 @@ function toggleSound() {
 // API Helpers
 // ============================================================
 
-async function apiGet(collection) {
+const OBJECT_ID_RE = /^[0-9a-f]{24}$/;
+const enc = (o) => encodeURIComponent(JSON.stringify(o));
+
+// Returns an array, or null if the request failed.
+async function apiList(collection, { filter, sort, limit } = {}) {
+    const params = [];
+    if (filter) params.push(`filter=${enc(filter)}`);
+    if (sort) params.push(`sort=${enc(sort)}`);
+    if (limit) params.push(`limit=${limit}`);
+    const query = params.length ? `?${params.join('&')}` : '';
     try {
-        const res = await fetch(`${API_BASE}/${collection}`);
-        if (!res.ok) return [];
-        return await res.json();
-    } catch (e) { return []; }
+        const res = await fetch(`${API_BASE}/${collection}${query}`);
+        if (!res.ok) return null;
+        const data = await res.json();
+        return Array.isArray(data) ? data : null;
+    } catch (e) { return null; }
 }
 
+// Returns { doc }, { missing: true } on 404, or { error: true }.
+async function apiGetOne(collection, id) {
+    try {
+        const res = await fetch(`${API_BASE}/${collection}/${id}`);
+        if (res.status === 404) return { missing: true };
+        if (!res.ok) return { error: true };
+        const doc = await res.json();
+        return (doc && typeof doc === 'object') ? { doc } : { error: true };
+    } catch (e) { return { error: true }; }
+}
+
+// Returns the new document's id, or null if the request failed.
+// (The API answers a POST with { id } only - it does not echo the document.)
 async function apiPost(collection, data) {
     try {
         const res = await fetch(`${API_BASE}/${collection}`, {
@@ -220,10 +247,13 @@ async function apiPost(collection, data) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data)
         });
-        return await res.json();
+        if (!res.ok) return null;
+        const body = await res.json();
+        return (body && typeof body.id === 'string' && OBJECT_ID_RE.test(body.id)) ? body.id : null;
     } catch (e) { return null; }
 }
 
+// Returns true if the document was replaced.
 async function apiPut(collection, id, data) {
     try {
         const res = await fetch(`${API_BASE}/${collection}/${id}`, {
@@ -231,16 +261,164 @@ async function apiPut(collection, id, data) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data)
         });
-        return await res.json();
-    } catch (e) { return null; }
+        return res.ok;
+    } catch (e) { return false; }
 }
 
 // ============================================================
 // Player Profile & Cloud Sync
 // ============================================================
 
+const COUNTER_KEYS = [
+    'correctCount', 'wrongCount', 'stars', 'bestStreak', 'bestTimeScore',
+    'divisionCorrect', 'mixedCorrect', 'dailiesCompleted', 'duelsWon'
+];
+const GAME_MODES = ['multiplication', 'addition', 'subtraction', 'division', 'mixed'];
+const PROBLEM_KEY_RE = /^[a-z0-9]+:\d{1,3}:\d{1,3}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 let cloudPlayerId = null; // MongoDB _id for current player
 let syncTimeout = null;
+let syncChain = Promise.resolve();
+
+function readJson(key, fallback) {
+    try {
+        const raw = localStorage.getItem(key);
+        return raw === null ? fallback : JSON.parse(raw);
+    } catch (e) { return fallback; }
+}
+
+function toCount(v) {
+    return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? Math.floor(v) : 0;
+}
+
+function sanitizeWeaknesses(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [key, d] of Object.entries(raw)) {
+        if (!PROBLEM_KEY_RE.test(key) || !d || typeof d !== 'object') continue;
+        out[key] = { correct: toCount(d.correct), wrong: toCount(d.wrong), lastAttempt: toCount(d.lastAttempt) };
+    }
+    return out;
+}
+
+// Profiles come from localStorage or from a public, unauthenticated API,
+// so never trust their shape.
+function sanitizeProfile(raw) {
+    const src = (raw && typeof raw === 'object') ? raw : {};
+    const profile = {};
+    COUNTER_KEYS.forEach(k => { profile[k] = toCount(src[k]); });
+    profile.streak = toCount(src.streak);
+    profile.modesPlayed = Array.isArray(src.modesPlayed)
+        ? GAME_MODES.filter(m => src.modesPlayed.includes(m)) : [];
+    profile.achievements = Array.isArray(src.achievements)
+        ? ACHIEVEMENTS.map(a => a.id).filter(id => src.achievements.includes(id)) : [];
+    profile.weaknesses = sanitizeWeaknesses(src.weaknesses);
+    profile.lastDailyDate = (typeof src.lastDailyDate === 'string' && DATE_RE.test(src.lastDailyDate))
+        ? src.lastDailyDate : '';
+    profile.resetAt = toCount(src.resetAt);
+    return profile;
+}
+
+function emptyProfile() {
+    return sanitizeProfile({});
+}
+
+function getLocalProfile() {
+    return {
+        correctCount, wrongCount, stars, bestStreak, bestTimeScore,
+        divisionCorrect, mixedCorrect, dailiesCompleted, duelsWon,
+        streak, modesPlayed, weaknesses, lastDailyDate, resetAt,
+        achievements: unlockedAchievements
+    };
+}
+
+function applyProfile(p, keepStreak) {
+    correctCount = p.correctCount;
+    wrongCount = p.wrongCount;
+    stars = p.stars;
+    bestStreak = p.bestStreak;
+    bestTimeScore = p.bestTimeScore;
+    divisionCorrect = p.divisionCorrect;
+    mixedCorrect = p.mixedCorrect;
+    dailiesCompleted = p.dailiesCompleted;
+    duelsWon = p.duelsWon;
+    modesPlayed = p.modesPlayed;
+    weaknesses = p.weaknesses;
+    unlockedAchievements = p.achievements;
+    lastDailyDate = p.lastDailyDate;
+    resetAt = p.resetAt;
+    if (!keepStreak) streak = p.streak;
+
+    document.getElementById('correct').textContent = correctCount;
+    document.getElementById('wrong').textContent = wrongCount;
+    updateStarsDisplay();
+    updateStreakDisplay();
+    saveLocal();
+}
+
+// Combine progress made on two devices. A newer "nulstil" wins outright;
+// otherwise nothing that either side has earned is lost.
+function mergeProfiles(local, cloud) {
+    if (local.resetAt > cloud.resetAt) return local;
+    if (cloud.resetAt > local.resetAt) return cloud;
+
+    const merged = { streak: local.streak, resetAt: local.resetAt };
+    COUNTER_KEYS.forEach(k => { merged[k] = Math.max(local[k], cloud[k]); });
+    merged.modesPlayed = GAME_MODES.filter(m => local.modesPlayed.includes(m) || cloud.modesPlayed.includes(m));
+    merged.achievements = ACHIEVEMENTS.map(a => a.id)
+        .filter(id => local.achievements.includes(id) || cloud.achievements.includes(id));
+    merged.lastDailyDate = local.lastDailyDate > cloud.lastDailyDate ? local.lastDailyDate : cloud.lastDailyDate;
+    merged.weaknesses = {};
+    const keys = new Set([...Object.keys(local.weaknesses), ...Object.keys(cloud.weaknesses)]);
+    keys.forEach(key => {
+        const a = local.weaknesses[key] || { correct: 0, wrong: 0, lastAttempt: 0 };
+        const b = cloud.weaknesses[key] || { correct: 0, wrong: 0, lastAttempt: 0 };
+        merged.weaknesses[key] = {
+            correct: Math.max(a.correct, b.correct),
+            wrong: Math.max(a.wrong, b.wrong),
+            lastAttempt: Math.max(a.lastAttempt, b.lastAttempt)
+        };
+    });
+    return merged;
+}
+
+function buildCloudProfile() {
+    return {
+        name: playerName,
+        nameLower: playerName.toLowerCase(),
+        ...getLocalProfile(),
+        theme: currentTheme,
+        lastUpdated: new Date().toISOString()
+    };
+}
+
+// --- Players known on this device ---------------------------------
+// The picker only lists players that have been used on this device;
+// other players are found by typing their name.
+
+function getKnownPlayers() {
+    const list = readJson('gangespil_known_players', []);
+    if (!Array.isArray(list)) return [];
+    return list.filter(p => p && typeof p.name === 'string' && typeof p.id === 'string' && OBJECT_ID_RE.test(p.id));
+}
+
+function rememberPlayer(id, name) {
+    const list = getKnownPlayers().filter(p => p.id !== id);
+    list.push({ id, name });
+    localStorage.setItem('gangespil_known_players', JSON.stringify(list));
+}
+
+function forgetPlayer(id) {
+    const list = getKnownPlayers().filter(p => p.id !== id);
+    localStorage.setItem('gangespil_known_players', JSON.stringify(list));
+}
+
+function setCloudPlayerId(id) {
+    cloudPlayerId = id;
+    localStorage.setItem('gangespil_player_id', id || '');
+    if (id && playerName) rememberPlayer(id, playerName);
+}
 
 function loadPlayerName() {
     const saved = localStorage.getItem('gangespil_player');
@@ -248,135 +426,82 @@ function loadPlayerName() {
         playerName = saved;
         document.getElementById('playerNameDisplay').textContent = playerName;
     }
-    cloudPlayerId = localStorage.getItem('gangespil_player_id') || null;
+    const id = localStorage.getItem('gangespil_player_id');
+    cloudPlayerId = (id && OBJECT_ID_RE.test(id)) ? id : null;
 }
 
-async function editPlayerName() {
-    document.getElementById('playerNameInput').value = '';
-    document.getElementById('playerModal').classList.add('show');
-    document.getElementById('playerNameInput').focus();
-    await refreshPlayerList();
-}
-
-async function refreshPlayerList() {
-    const list = document.getElementById('playerList');
-    list.innerHTML = '<div class="player-sync-status">Henter spillere...</div>';
-    const players = await apiGet('gangespil_players');
-    list.innerHTML = '';
-    if (players.length === 0) {
-        list.innerHTML = '<div class="player-sync-status">Ingen spillere endnu</div>';
-        return;
-    }
-    players.sort((a, b) => (b.correctCount || 0) - (a.correctCount || 0));
-    players.forEach(p => {
-        const entry = document.createElement('div');
-        entry.className = 'player-list-entry' + (p._id === cloudPlayerId ? ' current' : '');
-        entry.innerHTML = `
-            <span class="player-list-name">🧒 ${p.name}</span>
-            <span class="player-list-stats">${p.correctCount || 0} rigtige | ${p.stars || 0} ⭐</span>
-        `;
-        entry.onclick = () => switchToPlayer(p);
-        list.appendChild(entry);
+// Returns the cloud document for a name, null if there is none,
+// or undefined if the cloud could not be reached.
+async function findCloudPlayer(name) {
+    const matches = await apiList('gangespil_players', {
+        filter: { $or: [{ nameLower: name.toLowerCase() }, { name }] },
+        sort: { correctCount: -1 },
+        limit: 1
     });
+    if (matches === null) return undefined;
+    const doc = matches[0];
+    if (!doc || typeof doc._id !== 'string' || !OBJECT_ID_RE.test(doc._id)) return null;
+    return doc;
 }
 
-async function savePlayerName() {
-    const input = document.getElementById('playerNameInput').value.trim();
-    if (!input) return;
+// --- Sync ---------------------------------------------------------
 
-    // Save current player to cloud before switching
-    if (playerName && cloudPlayerId) {
-        await syncToCloud();
-    }
+// Fetch the cloud copy, merge it with local progress, and store the result.
+// Merging first means a device with old data can never overwrite newer progress.
+async function doSync() {
+    if (!playerName) return false;
+    const forName = playerName;
+    let cloud = null;
 
-    playerName = input;
-    localStorage.setItem('gangespil_player', playerName);
-    document.getElementById('playerNameDisplay').textContent = playerName;
-
-    // Check if this player already exists in the cloud
-    const players = await apiGet('gangespil_players');
-    const existing = players.find(p => p.name.toLowerCase() === playerName.toLowerCase());
-
-    if (existing) {
-        // Restore from cloud
-        await loadFromCloud(existing);
-        setSyncStatus('Hentet fra skyen!');
-    } else {
-        // Create new cloud profile
-        const result = await apiPost('gangespil_players', buildCloudProfile());
-        if (result && result._id) {
-            cloudPlayerId = result._id;
-        } else if (result && result.insertedId) {
-            cloudPlayerId = result.insertedId;
+    if (cloudPlayerId) {
+        const r = await apiGetOne('gangespil_players', cloudPlayerId);
+        if (r.error) return false;
+        if (playerName !== forName) return false;
+        if (r.missing) {
+            forgetPlayer(cloudPlayerId);
+            setCloudPlayerId(null);
+        } else {
+            cloud = r.doc;
         }
-        localStorage.setItem('gangespil_player_id', cloudPlayerId || '');
-        setSyncStatus('Ny spiller oprettet i skyen!');
     }
 
-    document.getElementById('playerModal').classList.remove('show');
-}
-
-async function switchToPlayer(cloudPlayer) {
-    // Save current player first
-    if (playerName && cloudPlayerId) {
-        await syncToCloud();
+    if (!cloudPlayerId) {
+        const found = await findCloudPlayer(forName);
+        if (found === undefined) return false;
+        if (playerName !== forName) return false;
+        if (found) {
+            cloud = found;
+            setCloudPlayerId(found._id);
+        }
     }
 
-    // Load the selected player
-    await loadFromCloud(cloudPlayer);
-    document.getElementById('playerModal').classList.remove('show');
-    setSyncStatus('');
+    if (cloud) {
+        applyProfile(mergeProfiles(getLocalProfile(), sanitizeProfile(cloud)), true);
+    }
+
+    if (cloudPlayerId) {
+        return apiPut('gangespil_players', cloudPlayerId, buildCloudProfile());
+    }
+
+    const id = await apiPost('gangespil_players', buildCloudProfile());
+    if (!id) return false;
+    if (playerName === forName) setCloudPlayerId(id);
+    return true;
 }
 
-function buildCloudProfile() {
-    return {
-        name: playerName,
-        correctCount, wrongCount, stars, streak, bestStreak,
-        bestTimeScore, modesPlayed, divisionCorrect, mixedCorrect,
-        dailiesCompleted, duelsWon,
-        weaknesses,
-        achievements: unlockedAchievements,
-        theme: currentTheme,
-        lastUpdated: new Date().toISOString()
-    };
+// Syncs run one at a time, in order.
+function syncToCloud() {
+    if (syncTimeout) {
+        clearTimeout(syncTimeout);
+        syncTimeout = null;
+    }
+    syncChain = syncChain.then(doSync).catch(() => false);
+    return syncChain;
 }
 
-async function loadFromCloud(cloudPlayer) {
-    playerName = cloudPlayer.name;
-    cloudPlayerId = cloudPlayer._id;
-    correctCount = cloudPlayer.correctCount || 0;
-    wrongCount = cloudPlayer.wrongCount || 0;
-    stars = cloudPlayer.stars || 0;
-    streak = cloudPlayer.streak || 0;
-    bestStreak = cloudPlayer.bestStreak || 0;
-    bestTimeScore = cloudPlayer.bestTimeScore || 0;
-    modesPlayed = cloudPlayer.modesPlayed || [];
-    divisionCorrect = cloudPlayer.divisionCorrect || 0;
-    mixedCorrect = cloudPlayer.mixedCorrect || 0;
-    dailiesCompleted = cloudPlayer.dailiesCompleted || 0;
-    duelsWon = cloudPlayer.duelsWon || 0;
-    weaknesses = cloudPlayer.weaknesses || {};
-    unlockedAchievements = cloudPlayer.achievements || [];
-    if (cloudPlayer.theme) applyTheme(cloudPlayer.theme);
-
-    localStorage.setItem('gangespil_player', playerName);
-    localStorage.setItem('gangespil_player_id', cloudPlayerId);
-    document.getElementById('playerNameDisplay').textContent = playerName;
-    document.getElementById('correct').textContent = correctCount;
-    document.getElementById('wrong').textContent = wrongCount;
-    updateStarsDisplay();
-    updateStreakDisplay();
-    saveProgress();
-}
-
-async function syncToCloud() {
-    if (!playerName || !cloudPlayerId) return;
-    await apiPut('gangespil_players', cloudPlayerId, buildCloudProfile());
-}
-
-// Debounced cloud sync — runs 3s after last saveProgress call
+// Debounced cloud sync - runs 3s after the last saveProgress call
 function scheduleSyncToCloud() {
-    if (!playerName || !cloudPlayerId) return;
+    if (!playerName) return;
     if (syncTimeout) clearTimeout(syncTimeout);
     syncTimeout = setTimeout(() => syncToCloud(), 3000);
 }
@@ -386,19 +511,153 @@ function setSyncStatus(msg) {
     if (el) el.textContent = msg;
 }
 
+// --- Player picker ------------------------------------------------
+
+function closePlayerModal() {
+    document.getElementById('playerModal').classList.remove('show');
+}
+
+async function editPlayerName() {
+    document.getElementById('playerNameInput').value = '';
+    setSyncStatus('');
+    document.getElementById('playerModal').classList.add('show');
+    document.getElementById('playerNameInput').focus();
+    await refreshPlayerList();
+}
+
+async function refreshPlayerList() {
+    const list = document.getElementById('playerList');
+    const known = getKnownPlayers();
+    list.textContent = '';
+    if (known.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'player-sync-status';
+        empty.textContent = 'Ingen spillere på denne enhed endnu';
+        list.appendChild(empty);
+        return;
+    }
+
+    const render = (stats) => {
+        list.textContent = '';
+        known.forEach(p => {
+            const entry = document.createElement('div');
+            entry.className = 'player-list-entry' + (p.id === cloudPlayerId ? ' current' : '');
+            const name = document.createElement('span');
+            name.className = 'player-list-name';
+            name.textContent = '🧒 ' + p.name;
+            entry.appendChild(name);
+            const s = stats[p.id];
+            if (s) {
+                const info = document.createElement('span');
+                info.className = 'player-list-stats';
+                info.textContent = `${s.correctCount} rigtige | ${s.stars} ⭐`;
+                entry.appendChild(info);
+            }
+            entry.onclick = () => switchToPlayer(p.id);
+            list.appendChild(entry);
+        });
+    };
+
+    render({});
+    const docs = await apiList('gangespil_players', { filter: { _id: { $in: known.map(p => p.id) } } });
+    if (!docs) return;
+    const stats = {};
+    docs.forEach(d => { if (d && typeof d._id === 'string') stats[d._id] = sanitizeProfile(d); });
+    // The current player's local numbers are at least as fresh as the cloud's
+    if (cloudPlayerId && stats[cloudPlayerId]) stats[cloudPlayerId] = getLocalProfile();
+    render(stats);
+}
+
+// Make another player the active one on this device.
+function activatePlayer(name, id, profile, theme) {
+    if (syncTimeout) {
+        clearTimeout(syncTimeout);
+        syncTimeout = null;
+    }
+    playerName = name;
+    localStorage.setItem('gangespil_player', playerName);
+    document.getElementById('playerNameDisplay').textContent = playerName;
+    setCloudPlayerId(id);
+    applyProfile(profile, false);
+    if (theme) applyTheme(theme);
+}
+
+async function savePlayerName() {
+    const input = document.getElementById('playerNameInput').value.trim().slice(0, 20);
+    if (!input) return;
+    if (playerName && input.toLowerCase() === playerName.toLowerCase()) {
+        closePlayerModal();
+        return;
+    }
+
+    setSyncStatus('Et øjeblik...');
+    const wasGuest = !playerName;
+    if (!wasGuest) await syncToCloud(); // store the current player before leaving
+
+    const existing = await findCloudPlayer(input);
+    if (existing === undefined) {
+        setSyncStatus('Kunne ikke få forbindelse. Prøv igen.');
+        return;
+    }
+
+    if (existing) {
+        const name = (typeof existing.name === 'string' && existing.name.trim()) ? existing.name.trim().slice(0, 20) : input;
+        activatePlayer(name, existing._id, sanitizeProfile(existing), existing.theme);
+    } else {
+        // A guest keeps what they have earned so far; otherwise a new player starts from zero
+        activatePlayer(input, null, wasGuest ? getLocalProfile() : emptyProfile(), null);
+        await syncToCloud();
+    }
+
+    setSyncStatus('');
+    closePlayerModal();
+    if (!specialMode) generateQuestion();
+}
+
+async function switchToPlayer(id) {
+    if (id === cloudPlayerId) {
+        closePlayerModal();
+        return;
+    }
+    setSyncStatus('Et øjeblik...');
+    if (playerName) await syncToCloud();
+
+    const r = await apiGetOne('gangespil_players', id);
+    if (r.error) {
+        setSyncStatus('Kunne ikke få forbindelse. Prøv igen.');
+        return;
+    }
+    if (r.missing) {
+        forgetPlayer(id);
+        setSyncStatus('Spilleren findes ikke længere.');
+        refreshPlayerList();
+        return;
+    }
+
+    const known = getKnownPlayers().find(p => p.id === id);
+    const name = (typeof r.doc.name === 'string' && r.doc.name.trim())
+        ? r.doc.name.trim().slice(0, 20) : (known ? known.name : 'Spiller');
+    activatePlayer(name, id, sanitizeProfile(r.doc), r.doc.theme);
+    setSyncStatus('');
+    closePlayerModal();
+    if (!specialMode) generateQuestion();
+}
+
 // ============================================================
 // Theme System
 // ============================================================
 
+function isValidTheme(themeId) {
+    return THEMES.some(t => t.id === themeId);
+}
+
 function loadTheme() {
     const saved = localStorage.getItem('gangespil_theme');
-    if (saved) {
-        currentTheme = saved;
-        applyTheme(currentTheme);
-    }
+    if (saved) applyTheme(saved);
 }
 
 function applyTheme(themeId) {
+    if (!isValidTheme(themeId)) return;
     if (themeId === 'default') {
         document.body.removeAttribute('data-theme');
     } else {
@@ -430,6 +689,7 @@ function showThemeSelector() {
             applyTheme(theme.id);
             grid.querySelectorAll('.theme-card').forEach(c => c.classList.remove('active'));
             card.classList.add('active');
+            scheduleSyncToCloud();
         };
         grid.appendChild(card);
     });
@@ -441,71 +701,39 @@ function showThemeSelector() {
 // ============================================================
 
 function loadProgress() {
-    const saved = localStorage.getItem('gangetabelProgress');
-    if (saved) {
-        const p = JSON.parse(saved);
-        correctCount = p.correctCount || 0;
-        wrongCount = p.wrongCount || 0;
-        stars = p.stars || 0;
-        streak = p.streak || 0;
-        bestStreak = p.bestStreak || 0;
-        bestTimeScore = p.bestTimeScore || 0;
-        modesPlayed = p.modesPlayed || [];
-        divisionCorrect = p.divisionCorrect || 0;
-        mixedCorrect = p.mixedCorrect || 0;
-        dailiesCompleted = p.dailiesCompleted || 0;
-        duelsWon = p.duelsWon || 0;
-        document.getElementById('correct').textContent = correctCount;
-        document.getElementById('wrong').textContent = wrongCount;
-        updateStarsDisplay();
-        updateStreakDisplay();
-    }
-    // Load weaknesses
-    const ws = localStorage.getItem('gangespil_weaknesses');
-    if (ws) weaknesses = JSON.parse(ws);
-    // Load achievements
-    const ac = localStorage.getItem('gangespil_achievements');
-    if (ac) unlockedAchievements = JSON.parse(ac);
-    // Load sound setting
-    const snd = localStorage.getItem('gangespil_sound');
-    if (snd !== null) {
-        soundEnabled = JSON.parse(snd);
-        document.getElementById('soundBtn').textContent = soundEnabled ? '🔊' : '🔇';
-    }
+    const saved = readJson('gangetabelProgress', {});
+    applyProfile(sanitizeProfile({
+        ...((saved && typeof saved === 'object') ? saved : {}),
+        weaknesses: readJson('gangespil_weaknesses', {}),
+        achievements: readJson('gangespil_achievements', [])
+    }), false);
+
+    const snd = readJson('gangespil_sound', true);
+    soundEnabled = snd !== false;
+    document.getElementById('soundBtn').textContent = soundEnabled ? '🔊' : '🔇';
 }
 
-function saveProgress() {
+function saveLocal() {
     const progress = {
         correctCount, wrongCount, stars, streak, bestStreak,
         bestTimeScore, modesPlayed, divisionCorrect, mixedCorrect,
-        dailiesCompleted, duelsWon
+        dailiesCompleted, duelsWon, lastDailyDate, resetAt
     };
     localStorage.setItem('gangetabelProgress', JSON.stringify(progress));
     localStorage.setItem('gangespil_weaknesses', JSON.stringify(weaknesses));
     localStorage.setItem('gangespil_achievements', JSON.stringify(unlockedAchievements));
+}
+
+function saveProgress() {
+    saveLocal();
     scheduleSyncToCloud();
 }
 
 function resetProgress() {
     if (confirm('Er du sikker på, at du vil nulstille alle fremskridt?')) {
-        correctCount = 0;
-        wrongCount = 0;
-        stars = 0;
-        streak = 0;
-        bestStreak = 0;
-        bestTimeScore = 0;
-        modesPlayed = [];
-        divisionCorrect = 0;
-        mixedCorrect = 0;
-        dailiesCompleted = 0;
-        duelsWon = 0;
-        weaknesses = {};
-        unlockedAchievements = [];
-        document.getElementById('correct').textContent = 0;
-        document.getElementById('wrong').textContent = 0;
-        updateStarsDisplay();
-        updateStreakDisplay();
-        saveProgress();
+        // resetAt makes the reset win over older copies on other devices
+        applyProfile({ ...emptyProfile(), resetAt: Date.now() }, false);
+        if (playerName) syncToCloud();
     }
 }
 
@@ -553,15 +781,25 @@ function updateStreakDisplay() {
 // Weakness Tracking
 // ============================================================
 
-function getProblemKey(mode, a, b) {
-    if (mode === 'multiplication' || mode === 'addition') {
-        return `${mode}:${Math.min(a, b)}:${Math.max(a, b)}`;
-    }
-    return `${mode}:${a}:${b}`;
+// A "kind" is the operation of a problem, with 10'er-venner kept apart
+// from ordinary addition because it asks for the missing number.
+function currentKind() {
+    return currentFriends ? 'friends10' : currentOp;
 }
 
-function recordProblem(mode, a, b, correct) {
-    const key = getProblemKey(mode, a, b);
+function kindOperator(kind) {
+    return kind === 'friends10' ? '+' : (modeOperators[kind] || '?');
+}
+
+function getProblemKey(kind, a, b) {
+    if (kind === 'multiplication' || kind === 'addition') {
+        return `${kind}:${Math.min(a, b)}:${Math.max(a, b)}`;
+    }
+    return `${kind}:${a}:${b}`;
+}
+
+function recordProblem(kind, a, b, correct) {
+    const key = getProblemKey(kind, a, b);
     if (!weaknesses[key]) {
         weaknesses[key] = { correct: 0, wrong: 0, lastAttempt: Date.now() };
     }
@@ -573,10 +811,10 @@ function recordProblem(mode, a, b, correct) {
     weaknesses[key].lastAttempt = Date.now();
 }
 
-function getWeakProblems(mode) {
+function getWeakProblems(kind) {
     const weak = [];
     for (const [key, data] of Object.entries(weaknesses)) {
-        if (!key.startsWith(mode + ':')) continue;
+        if (!key.startsWith(kind + ':')) continue;
         const total = data.correct + data.wrong;
         if (total >= 3 && data.wrong / total > 0.4) {
             const parts = key.split(':');
@@ -587,22 +825,76 @@ function getWeakProblems(mode) {
     return weak;
 }
 
-function tryWeakQuestion(mode) {
-    if (Math.random() > 0.3) return false;
-    const weak = getWeakProblems(mode);
-    if (weak.length === 0) return false;
-    const pick = weak[Math.floor(Math.random() * Math.min(weak.length, 5))];
-    num1 = pick.a;
-    num2 = pick.b;
-    // Randomly swap for commutative operations
-    if ((mode === 'multiplication' || mode === 'addition') && Math.random() > 0.5) {
-        [num1, num2] = [num2, num1];
+// Lock values currently in force (null = not locked). Locks only apply
+// where their controls are visible: normal multiplication and division play.
+function getLocks() {
+    const locks = { lock1: null, lock2: null };
+    if (specialMode || (gameMode !== 'multiplication' && gameMode !== 'division')) return locks;
+    const read = (id, fallback) => {
+        const v = parseInt(document.getElementById(id).value);
+        return (v >= 1 && v <= 10) ? v : fallback;
+    };
+    if (gameMode === 'multiplication' && document.getElementById('lockNum1').checked) {
+        locks.lock1 = read('lockValue1', 7);
     }
-    switch (mode) {
+    if (document.getElementById('lockNum2').checked) {
+        locks.lock2 = read('lockValue2', 7);
+    }
+    return locks;
+}
+
+// Does this problem belong in the game as it is set up right now?
+function problemFitsSettings(kind, n1, n2) {
+    if (!Number.isInteger(n1) || !Number.isInteger(n2) || n1 < 0 || n2 < 0) return false;
+    const locks = getLocks();
+    switch (kind) {
+        case 'multiplication':
+            return n1 >= 1 && n1 <= 10 && n2 >= 1 && n2 <= 10
+                && (locks.lock1 === null || n1 === locks.lock1)
+                && (locks.lock2 === null || n2 === locks.lock2);
+        case 'division':
+            return n2 >= 1 && n2 <= 10 && n1 % n2 === 0 && n1 / n2 >= 1 && n1 / n2 <= 10
+                && (locks.lock2 === null || n2 === locks.lock2);
+        case 'addition':
+            if (n1 < 1 || n2 < 1) return false;
+            if (difficultyLevel === 1) return n1 + n2 <= 10;
+            if (difficultyLevel === 2) return n1 <= 10 && n2 <= 10;
+            return n1 + n2 <= 20;
+        case 'subtraction':
+            if (n2 < 1 || n1 < n2) return false;
+            if (difficultyLevel === 1) return n1 <= 10;
+            if (difficultyLevel === 2) return n2 <= 10 && n1 <= 20 && n1 - n2 <= 9;
+            return n1 <= 20;
+        case 'friends10':
+            return n1 >= 1 && n1 <= 9 && n1 + n2 === 10;
+    }
+    return false;
+}
+
+// 30% of the time, repeat a problem the player often gets wrong -
+// but only one that fits the chosen table lock and difficulty.
+function tryWeakQuestion(kind) {
+    if (Math.random() > 0.3) return false;
+
+    const commutative = kind === 'multiplication' || kind === 'addition';
+    const candidates = [];
+    for (const p of getWeakProblems(kind)) {
+        const orientations = (commutative && p.a !== p.b) ? [[p.a, p.b], [p.b, p.a]] : [[p.a, p.b]];
+        const fitting = orientations.filter(([n1, n2]) => problemFitsSettings(kind, n1, n2));
+        if (fitting.length > 0) candidates.push(fitting);
+        if (candidates.length === 5) break;
+    }
+    if (candidates.length === 0) return false;
+
+    const fitting = candidates[Math.floor(Math.random() * candidates.length)];
+    [num1, num2] = fitting[Math.floor(Math.random() * fitting.length)];
+
+    switch (kind) {
         case 'multiplication': correctAnswer = num1 * num2; break;
         case 'addition': correctAnswer = num1 + num2; break;
         case 'subtraction': correctAnswer = num1 - num2; break;
         case 'division': correctAnswer = num1 / num2; break;
+        case 'friends10': correctAnswer = num2; break;
     }
     return true;
 }
@@ -614,24 +906,23 @@ function tryWeakQuestion(mode) {
 function switchMode(mode) {
     gameMode = mode;
 
-    // Track modes played
-    if (!modesPlayed.includes(mode)) {
-        modesPlayed.push(mode);
-        saveProgress();
-    }
-
     // Update active button
     document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.remove('active'));
     const activeBtn = document.querySelector(`.mode-btn[data-mode="${mode}"]`);
     if (activeBtn) activeBtn.classList.add('active');
 
-    // Update title and operator
-    document.getElementById('gameTitle').textContent = modeTitles[mode];
+    // Update title and operator (special modes keep their own title)
+    if (!specialMode) {
+        document.getElementById('gameTitle').textContent = modeTitles[mode];
+    }
     document.getElementById('operator').textContent = modeOperators[mode];
 
-    // Show/hide lock controls (only for multiplication and division)
-    const showLock = mode === 'multiplication' || mode === 'division';
+    // Show/hide lock controls (only for multiplication and division, and
+    // never in special modes where locks are not applied).
+    // In division only the divisor can be locked: that is the table being practised.
+    const showLock = !specialMode && (mode === 'multiplication' || mode === 'division');
     document.getElementById('lockControls').style.display = showLock ? 'flex' : 'none';
+    document.getElementById('lockOption1').style.display = mode === 'division' ? 'none' : '';
 
     // Show/hide helper tables (only for multiplication)
     document.getElementById('toggleTablesSection').style.display = mode === 'multiplication' ? 'block' : 'none';
@@ -668,33 +959,28 @@ function setDifficulty(level) {
 // ============================================================
 
 function generateQuestion() {
-    const effectiveMode = (gameMode === 'mixed') ? pickRandomMode() : gameMode;
+    currentOp = (gameMode === 'mixed') ? pickRandomMode() : gameMode;
+    currentFriends = gameMode === 'addition' && difficultyLevel === 4;
 
     // Try weakness-based question first (not in special modes for fairness)
-    if (!specialMode && effectiveMode !== 'mixed') {
-        if (tryWeakQuestion(effectiveMode)) {
-            updateQuestionDisplay(effectiveMode);
-            return;
+    if (specialMode || !tryWeakQuestion(currentKind())) {
+        switch (currentOp) {
+            case 'multiplication': generateMultiplicationQuestion(); break;
+            case 'addition': generateAdditionQuestion(); break;
+            case 'subtraction': generateSubtractionQuestion(); break;
+            case 'division': generateDivisionQuestion(); break;
         }
     }
 
-    switch (effectiveMode) {
-        case 'multiplication': generateMultiplicationQuestion(); break;
-        case 'addition': generateAdditionQuestion(); break;
-        case 'subtraction': generateSubtractionQuestion(); break;
-        case 'division': generateDivisionQuestion(); break;
-    }
-
-    updateQuestionDisplay(effectiveMode);
+    updateQuestionDisplay();
 }
 
-function updateQuestionDisplay(effectiveMode) {
-    const op = modeOperators[effectiveMode] || modeOperators[gameMode];
-    document.getElementById('operator').textContent = op;
+function updateQuestionDisplay() {
+    document.getElementById('operator').textContent = modeOperators[currentOp];
     document.getElementById('num1').textContent = num1;
     document.getElementById('answer').value = '';
 
-    if (gameMode === 'addition' && difficultyLevel === 4) {
+    if (currentFriends) {
         document.getElementById('num2').textContent = '?';
         document.getElementById('questionSuffix').textContent = '= 10';
     } else {
@@ -702,7 +988,7 @@ function updateQuestionDisplay(effectiveMode) {
         document.getElementById('questionSuffix').textContent = '= ?';
     }
 
-    if (effectiveMode === 'multiplication') {
+    if (currentOp === 'multiplication') {
         displayTables();
     }
 }
@@ -713,11 +999,9 @@ function pickRandomMode() {
 }
 
 function generateMultiplicationQuestion() {
-    const lock1 = document.getElementById('lockNum1').checked;
-    const lock2 = document.getElementById('lockNum2').checked;
-
-    num1 = lock1 ? (parseInt(document.getElementById('lockValue1').value) || 7) : Math.floor(Math.random() * 10) + 1;
-    num2 = lock2 ? (parseInt(document.getElementById('lockValue2').value) || 7) : Math.floor(Math.random() * 10) + 1;
+    const locks = getLocks();
+    num1 = locks.lock1 !== null ? locks.lock1 : Math.floor(Math.random() * 10) + 1;
+    num2 = locks.lock2 !== null ? locks.lock2 : Math.floor(Math.random() * 10) + 1;
     correctAnswer = num1 * num2;
 }
 
@@ -737,7 +1021,8 @@ function generateAdditionQuestion() {
         num1 = Math.floor(Math.random() * 9) + 1;
         num2 = 10 - num1;
     }
-    correctAnswer = (difficultyLevel === 4) ? 10 - num1 : num1 + num2;
+    // 10'er-venner asks for the missing number, which is num2
+    correctAnswer = currentFriends ? num2 : num1 + num2;
 }
 
 function generateSubtractionQuestion() {
@@ -756,21 +1041,10 @@ function generateSubtractionQuestion() {
 }
 
 function generateDivisionQuestion() {
-    const lock1 = document.getElementById('lockNum1').checked;
-    const lock2 = document.getElementById('lockNum2').checked;
-
     // Generate as multiplication then reverse: dividend ÷ divisor = quotient
-    let divisor, quotient;
-    if (lock2) {
-        divisor = parseInt(document.getElementById('lockValue2').value) || 2;
-    } else {
-        divisor = Math.floor(Math.random() * 9) + 2; // 2-10
-    }
-    if (lock1) {
-        quotient = parseInt(document.getElementById('lockValue1').value) || 5;
-    } else {
-        quotient = Math.floor(Math.random() * 10) + 1; // 1-10
-    }
+    const locks = getLocks();
+    const divisor = locks.lock2 !== null ? locks.lock2 : Math.floor(Math.random() * 9) + 2; // 2-10
+    const quotient = Math.floor(Math.random() * 10) + 1; // 1-10
 
     num1 = divisor * quotient; // dividend
     num2 = divisor;
@@ -797,17 +1071,21 @@ function displayTables() {
 // ============================================================
 
 function checkAnswer() {
+    // Nothing can be answered while a result or turn modal is showing
+    if (document.querySelector('.modal.show')) return;
+
     const userAnswer = parseInt(document.getElementById('answer').value);
     if (isNaN(userAnswer)) return;
 
-    // Determine effective mode for tracking
-    const effectiveMode = gameMode;
-
     const isCorrect = userAnswer === correctAnswer;
 
-    // Record weakness data
-    if (gameMode !== 'mixed') {
-        recordProblem(gameMode, num1, num2, isCorrect);
+    // Record weakness data under the operation of the question itself,
+    // which in mixed, daily and duel play differs from the selected game type
+    recordProblem(currentKind(), num1, num2, isCorrect);
+
+    // A game type counts as tried once a question has been answered in it
+    if (!specialMode && !modesPlayed.includes(gameMode)) {
+        modesPlayed.push(gameMode);
     }
 
     if (specialMode === 'duel') {
@@ -843,8 +1121,8 @@ function checkAnswer() {
             document.getElementById('correct').textContent = correctCount;
 
             // Track mode-specific counters
-            if (effectiveMode === 'division') divisionCorrect++;
-            if (effectiveMode === 'mixed') mixedCorrect++;
+            if (gameMode === 'division') divisionCorrect++;
+            if (gameMode === 'mixed') mixedCorrect++;
 
             if (correctCount % 10 === 0) {
                 stars++;
@@ -874,7 +1152,6 @@ function checkAnswer() {
     } else {
         modalContent.className = 'modal-content wrong';
 
-        // Show the correct answer in the message
         const wrongMsg = wrongMessages[Math.floor(Math.random() * wrongMessages.length)];
         modalMessage.textContent = wrongMsg;
 
@@ -894,7 +1171,7 @@ function checkAnswer() {
         saveProgress();
 
         if (specialMode === 'time') {
-            // In time mode, show correct answer briefly then continue
+            // In time mode, move straight on to the next question
             generateQuestion();
             document.getElementById('answer').focus();
             return;
@@ -968,45 +1245,54 @@ function createFireworks() {
 // Time Challenge
 // ============================================================
 
+const TIME_CHALLENGE_SECONDS = 60;
+
 function startTimeChallenge() {
     specialMode = 'time';
     timeScore = 0;
-    timerSeconds = 60;
     streak = 0;
     updateStreakDisplay();
 
-    // Hide normal UI elements
-    document.getElementById('modeSelector').style.display = 'flex';
+    // Hide normal UI elements. The game type, difficulty and locks are fixed
+    // for the whole round so that scores on the leaderboard are comparable.
+    document.getElementById('modeSelector').style.display = 'none';
+    document.getElementById('difficultySelector').style.display = 'none';
+    document.getElementById('lockControls').style.display = 'none';
     document.getElementById('specialModes').style.display = 'none';
     document.getElementById('scoreSection').style.display = 'none';
     document.getElementById('starsContainer').style.display = 'none';
     document.getElementById('resetSection').style.display = 'none';
+    document.getElementById('exitSpecialBtn').style.display = 'block';
 
     // Show timer
     document.getElementById('timerBar').style.display = 'block';
-    document.getElementById('timerSeconds').textContent = '60';
-    document.getElementById('timerFill').style.width = '100%';
     document.getElementById('timerFill').className = 'timer-fill';
 
     generateQuestion();
     document.getElementById('answer').focus();
 
-    // Start countdown
-    timerInterval = setInterval(() => {
-        timerSeconds--;
-        document.getElementById('timerSeconds').textContent = timerSeconds;
-        document.getElementById('timerFill').style.width = ((timerSeconds / 60) * 100) + '%';
+    // Count down against the clock rather than counting ticks,
+    // so a throttled background tab cannot stretch the round.
+    timeDeadline = Date.now() + TIME_CHALLENGE_SECONDS * 1000;
+    if (timerInterval) clearInterval(timerInterval);
+    timerInterval = setInterval(updateTimer, 200);
+    updateTimer();
+}
 
-        if (timerSeconds <= 10) {
-            document.getElementById('timerFill').className = 'timer-fill danger';
-        } else if (timerSeconds <= 20) {
-            document.getElementById('timerFill').className = 'timer-fill warning';
-        }
+function updateTimer() {
+    const remaining = Math.max(0, Math.ceil((timeDeadline - Date.now()) / 1000));
+    document.getElementById('timerSeconds').textContent = remaining;
+    document.getElementById('timerFill').style.width = ((remaining / TIME_CHALLENGE_SECONDS) * 100) + '%';
 
-        if (timerSeconds <= 0) {
-            endTimeChallenge();
-        }
-    }, 1000);
+    if (remaining <= 10) {
+        document.getElementById('timerFill').className = 'timer-fill danger';
+    } else if (remaining <= 20) {
+        document.getElementById('timerFill').className = 'timer-fill warning';
+    }
+
+    if (remaining <= 0) {
+        endTimeChallenge();
+    }
 }
 
 function endTimeChallenge() {
@@ -1027,14 +1313,16 @@ function endTimeChallenge() {
     document.getElementById('timeResultModal').classList.add('show');
 
     // Submit to leaderboard
-    if (playerName) {
-        apiPost('gangespil_scores', {
+    if (playerName && timeScore > 0) {
+        const entry = {
             playerName,
             score: timeScore,
             type: 'time_challenge',
             mode: gameMode,
             date: new Date().toISOString()
-        });
+        };
+        if (gameMode === 'addition' || gameMode === 'subtraction') entry.level = difficultyLevel;
+        apiPost('gangespil_scores', entry);
     }
 
     checkAchievements();
@@ -1049,17 +1337,22 @@ function closeTimeResultModal() {
 // Daily Challenge
 // ============================================================
 
+// Today's date in the player's own time zone, as YYYY-MM-DD.
+function localDateStr() {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 function seededRandom(seed) {
     let s = seed;
     return function () {
         s = (s * 1664525 + 1013904223) & 0xFFFFFFFF;
-        return (s >>> 0) / 0xFFFFFFFF;
+        return (s >>> 0) / 0x100000000; // always below 1
     };
 }
 
-function getDailySeed() {
-    const now = new Date();
-    const dateStr = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+function getDailySeed(dateStr) {
     let hash = 0;
     for (let i = 0; i < dateStr.length; i++) {
         hash = ((hash << 5) - hash) + dateStr.charCodeAt(i);
@@ -1068,8 +1361,8 @@ function getDailySeed() {
     return Math.abs(hash);
 }
 
-function generateDailyQuestions() {
-    const seed = getDailySeed();
+function generateDailyQuestions(dateStr) {
+    const seed = getDailySeed(dateStr);
     const rng = seededRandom(seed);
     const questions = [];
     const ops = ['multiplication', 'addition', 'subtraction', 'division'];
@@ -1109,7 +1402,8 @@ function generateDailyQuestions() {
 
 function startDailyChallenge() {
     specialMode = 'daily';
-    dailyQuestions = generateDailyQuestions();
+    dailyDate = localDateStr();
+    dailyQuestions = generateDailyQuestions(dailyDate);
     dailyIndex = 0;
     dailyCorrect = 0;
     dailyStartTime = Date.now();
@@ -1123,23 +1417,21 @@ function startDailyChallenge() {
     document.getElementById('starsContainer').style.display = 'none';
     document.getElementById('resetSection').style.display = 'none';
     document.getElementById('toggleTablesSection').style.display = 'none';
+    document.getElementById('tablesContainer').classList.add('hidden');
     document.getElementById('timerBar').style.display = 'none';
-
-    document.getElementById('gameTitle').textContent = '📅 Daglig udfordring - spørgsmål 1/10';
+    document.getElementById('exitSpecialBtn').style.display = 'block';
 
     showDailyQuestion();
     document.getElementById('answer').focus();
 }
 
 function showDailyQuestion() {
-    if (dailyIndex >= dailyQuestions.length) {
-        endDailyChallenge();
-        return;
-    }
     const q = dailyQuestions[dailyIndex];
     num1 = q.num1;
     num2 = q.num2;
     correctAnswer = q.answer;
+    currentOp = q.op;
+    currentFriends = false;
 
     document.getElementById('num1').textContent = num1;
     document.getElementById('operator').textContent = q.operator;
@@ -1168,25 +1460,33 @@ function handleDailyAnswer(isCorrect) {
 
 function endDailyChallenge() {
     const elapsed = Math.round((Date.now() - dailyStartTime) / 1000);
-    dailiesCompleted++;
+
+    // Only the first run of the day counts; later runs are just practice
+    const firstToday = lastDailyDate !== dailyDate;
+    if (firstToday) {
+        lastDailyDate = dailyDate;
+        dailiesCompleted++;
+    }
     saveProgress();
 
+    const verdict = dailyCorrect >= 8 ? 'Fantastisk! 🌟' : dailyCorrect >= 5 ? 'Godt klaret! 👍' : 'Øv mere i morgen! 💪';
     const content = document.getElementById('dailyResultContent');
     content.innerHTML = `
         <div class="daily-score-big">${dailyCorrect}/10</div>
         <div class="daily-detail">Tid: ${elapsed} sekunder</div>
-        <div class="daily-detail">${dailyCorrect >= 8 ? 'Fantastisk! 🌟' : dailyCorrect >= 5 ? 'Godt klaret! 👍' : 'Øv mere i morgen! 💪'}</div>
+        <div class="daily-detail">${verdict}</div>
+        ${firstToday ? '' : '<div class="daily-detail">Det er kun dit første forsøg i dag, der tæller på ranglisten.</div>'}
     `;
     document.getElementById('dailyResultModal').classList.add('show');
 
     // Submit to leaderboard
-    if (playerName) {
+    if (playerName && firstToday) {
         apiPost('gangespil_scores', {
             playerName,
             score: dailyCorrect,
             time: elapsed,
             type: 'daily',
-            date: new Date().toISOString().split('T')[0]
+            date: dailyDate
         });
     }
 
@@ -1198,10 +1498,10 @@ function endDailyChallenge() {
 // ============================================================
 
 function startDuel() {
-    document.getElementById('duelNameInput1').value = '';
+    document.getElementById('duelNameInput1').value = playerName.slice(0, 15);
     document.getElementById('duelNameInput2').value = '';
     document.getElementById('duelSetupModal').classList.add('show');
-    document.getElementById('duelNameInput1').focus();
+    document.getElementById(playerName ? 'duelNameInput2' : 'duelNameInput1').focus();
 }
 
 function beginDuel() {
@@ -1217,11 +1517,13 @@ function beginDuel() {
 
     // Hide normal UI
     document.getElementById('modeSelector').style.display = 'flex';
+    document.getElementById('lockControls').style.display = 'none';
     document.getElementById('specialModes').style.display = 'none';
     document.getElementById('scoreSection').style.display = 'none';
     document.getElementById('starsContainer').style.display = 'none';
     document.getElementById('resetSection').style.display = 'none';
     document.getElementById('timerBar').style.display = 'none';
+    document.getElementById('exitSpecialBtn').style.display = 'block';
 
     // Show duel scoreboard
     document.getElementById('duelScoreboard').style.display = 'flex';
@@ -1283,23 +1585,32 @@ function continueDuelTurn() {
 }
 
 function endDuel() {
-    const scores = document.getElementById('duelFinalScores');
-    let winnerText;
-    if (duelScores[0] > duelScores[1]) {
-        winnerText = `🏆 ${duelPlayers[0]} vinder!`;
+    let winner = -1;
+    if (duelScores[0] > duelScores[1]) winner = 0;
+    else if (duelScores[1] > duelScores[0]) winner = 1;
+
+    // The win only goes on the active profile if that player is the one who won
+    if (winner >= 0 && playerName && duelPlayers[winner].toLowerCase() === playerName.toLowerCase()) {
         duelsWon++;
-    } else if (duelScores[1] > duelScores[0]) {
-        winnerText = `🏆 ${duelPlayers[1]} vinder!`;
-        duelsWon++;
-    } else {
-        winnerText = '🤝 Uafgjort!';
     }
 
-    scores.innerHTML = `
-        <div class="duel-winner">${winnerText}</div>
-        <div class="duel-final-player"><span>${duelPlayers[0]}</span><span>${duelScores[0]}/${duelTotalRounds}</span></div>
-        <div class="duel-final-player"><span>${duelPlayers[1]}</span><span>${duelScores[1]}/${duelTotalRounds}</span></div>
-    `;
+    const scores = document.getElementById('duelFinalScores');
+    scores.textContent = '';
+    const winnerEl = document.createElement('div');
+    winnerEl.className = 'duel-winner';
+    winnerEl.textContent = winner >= 0 ? `🏆 ${duelPlayers[winner]} vinder!` : '🤝 Uafgjort!';
+    scores.appendChild(winnerEl);
+    duelPlayers.forEach((name, i) => {
+        const row = document.createElement('div');
+        row.className = 'duel-final-player';
+        const nameEl = document.createElement('span');
+        nameEl.textContent = name;
+        const scoreEl = document.createElement('span');
+        scoreEl.textContent = `${duelScores[i]}/${duelTotalRounds}`;
+        row.appendChild(nameEl);
+        row.appendChild(scoreEl);
+        scores.appendChild(row);
+    });
 
     saveProgress();
     document.getElementById('duelResultModal').classList.add('show');
@@ -1330,6 +1641,7 @@ function exitSpecialMode() {
     document.getElementById('resetSection').style.display = '';
     document.getElementById('timerBar').style.display = 'none';
     document.getElementById('duelScoreboard').style.display = 'none';
+    document.getElementById('exitSpecialBtn').style.display = 'none';
 
     // Re-apply current mode
     switchMode(gameMode);
@@ -1388,16 +1700,33 @@ function unlockAchievement(id) {
     const achievement = ACHIEVEMENTS.find(a => a.id === id);
     if (!achievement) return;
 
-    playAchievementSound();
+    toastQueue.push(achievement);
+    showNextToast();
+}
 
-    // Show toast
+// Achievements unlocked together are shown one after another
+let toastQueue = [];
+let toastActive = false;
+
+function showNextToast() {
+    if (toastActive || toastQueue.length === 0) return;
+    toastActive = true;
+    const achievement = toastQueue.shift();
+
+    playAchievementSound();
     document.getElementById('achievementToastIcon').textContent = achievement.icon;
     document.getElementById('achievementToastTitle').textContent = achievement.name;
     document.getElementById('achievementToastDesc').textContent = achievement.desc;
 
     const toast = document.getElementById('achievementToast');
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3000);
+    setTimeout(() => {
+        toast.classList.remove('show');
+        setTimeout(() => {
+            toastActive = false;
+            showNextToast();
+        }, 500);
+    }, 3000);
 }
 
 function showAchievements() {
@@ -1420,6 +1749,18 @@ function showAchievements() {
 // Leaderboard
 // ============================================================
 
+const modeNames = {
+    multiplication: 'Gangespil',
+    addition: 'Plusspil',
+    subtraction: 'Minusspil',
+    division: 'Divisionsspil',
+    mixed: 'Blandet'
+};
+
+const levelNames = { 1: 'nem', 2: 'mellem', 3: 'svær', 4: "10'er-venner" };
+
+let leaderboardRequest = 0;
+
 async function showLeaderboard() {
     document.getElementById('leaderboardModal').classList.add('show');
     showLeaderboardTab('time');
@@ -1431,29 +1772,65 @@ async function showLeaderboardTab(tab) {
     document.querySelector(`.lb-tab[data-tab="${tab}"]`).classList.add('active');
 
     const list = document.getElementById('leaderboardList');
-    list.innerHTML = '<div class="leaderboard-loading">Henter...</div>';
+    const caption = document.getElementById('leaderboardCaption');
+    const showMessage = (text) => {
+        list.textContent = '';
+        const el = document.createElement('div');
+        el.className = 'leaderboard-loading';
+        el.textContent = text;
+        list.appendChild(el);
+    };
+    showMessage('Henter...');
 
-    const data = await apiGet('gangespil_scores');
-    const filtered = data.filter(d => d.type === (tab === 'time' ? 'time_challenge' : 'daily'));
+    // Time challenge scores are only comparable within one game type and
+    // difficulty; the daily challenge is the same ten questions for everyone today.
+    let query;
+    if (tab === 'time') {
+        const filter = { type: 'time_challenge', mode: gameMode };
+        let label = modeNames[gameMode];
+        if (gameMode === 'addition' || gameMode === 'subtraction') {
+            filter.level = difficultyLevel;
+            label += ` (${levelNames[difficultyLevel]})`;
+        }
+        caption.textContent = label;
+        query = { filter, sort: { score: -1 }, limit: 20 };
+    } else {
+        caption.textContent = 'I dag';
+        query = { filter: { type: 'daily', date: localDateStr() }, sort: { score: -1, time: 1 }, limit: 20 };
+    }
 
-    // Sort by score descending
-    filtered.sort((a, b) => (b.score || 0) - (a.score || 0));
+    const request = ++leaderboardRequest;
+    const data = await apiList('gangespil_scores', query);
+    if (request !== leaderboardRequest) return; // another tab was opened meanwhile
 
-    if (filtered.length === 0) {
-        list.innerHTML = '<div class="leaderboard-loading">Ingen resultater endnu. Spil en runde!</div>';
+    if (data === null) {
+        showMessage('Kunne ikke hente ranglisten.');
+        return;
+    }
+    if (data.length === 0) {
+        showMessage('Ingen resultater endnu. Spil en runde!');
         return;
     }
 
-    list.innerHTML = '';
-    filtered.slice(0, 20).forEach((entry, i) => {
+    list.textContent = '';
+    data.forEach((entry, i) => {
         const el = document.createElement('div');
         el.className = 'leaderboard-entry';
-        const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`;
-        el.innerHTML = `
-            <span class="leaderboard-rank">${medal}</span>
-            <span class="leaderboard-name">${entry.playerName || 'Anonym'}</span>
-            <span class="leaderboard-score">${entry.score}${tab === 'daily' ? '/10' : ''}</span>
-        `;
+        const rank = document.createElement('span');
+        rank.className = 'leaderboard-rank';
+        rank.textContent = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`;
+        const name = document.createElement('span');
+        name.className = 'leaderboard-name';
+        name.textContent = (typeof entry.playerName === 'string' && entry.playerName.trim())
+            ? entry.playerName.trim().slice(0, 20) : 'Anonym';
+        const score = document.createElement('span');
+        score.className = 'leaderboard-score';
+        score.textContent = tab === 'daily'
+            ? `${toCount(entry.score)}/10 · ${toCount(entry.time)} s`
+            : String(toCount(entry.score));
+        el.appendChild(rank);
+        el.appendChild(name);
+        el.appendChild(score);
         list.appendChild(el);
     });
 }
@@ -1515,9 +1892,8 @@ function showParentDashboard() {
         html += '<div class="parent-section"><h3>Sværeste opgaver</h3><ul class="parent-problem-list">';
         allProblems.slice(0, 8).forEach(p => {
             const parts = p.key.split(':');
-            const mode = parts[0];
-            const a = parts[1], b = parts[2];
-            const op = modeOperators[mode] || '?';
+            const a = parseInt(parts[1]), b = parseInt(parts[2]);
+            const op = kindOperator(parts[0]);
             html += `<li><span>${a} ${op} ${b}</span><span>${Math.round(p.errorRate * 100)}% forkert (${p.total} forsøg)</span></li>`;
         });
         html += '</ul></div>';
@@ -1536,8 +1912,8 @@ function showParentDashboard() {
         html += '<div class="parent-section"><h3>Stærkeste områder</h3><ul class="parent-problem-list">';
         strongProblems.slice(0, 8).forEach(p => {
             const parts = p.key.split(':');
-            const op = modeOperators[parts[0]] || '?';
-            html += `<li><span>${parts[1]} ${op} ${parts[2]}</span><span>${Math.round(p.successRate * 100)}% rigtig (${p.total} forsøg)</span></li>`;
+            const op = kindOperator(parts[0]);
+            html += `<li><span>${parseInt(parts[1])} ${op} ${parseInt(parts[2])}</span><span>${Math.round(p.successRate * 100)}% rigtig (${p.total} forsøg)</span></li>`;
         });
         html += '</ul></div>';
     }
@@ -1620,6 +1996,11 @@ document.addEventListener('keydown', function (e) {
     }
 });
 
+// Store progress when the page is put away, without waiting for the debounce
+document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden' && syncTimeout) syncToCloud();
+});
+
 // ============================================================
 // Initialize
 // ============================================================
@@ -1629,3 +2010,6 @@ loadTheme();
 loadProgress();
 generateQuestion();
 document.getElementById('answer').focus();
+
+// Pick up progress made on other devices
+if (playerName) syncToCloud();

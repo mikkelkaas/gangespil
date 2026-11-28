@@ -41,6 +41,9 @@
             <button class="special-btn" onclick="startDuel()">⚔️ Duel</button>
         </div>
 
+        <!-- Leave a special mode (shown only while one is running) -->
+        <button class="special-btn exit-special-btn" id="exitSpecialBtn" onclick="exitSpecialMode()" style="display: none;">✖ Afslut</button>
+
         <!-- Difficulty selector -->
         <div class="difficulty-selector" id="difficultySelector" style="display: none;">
             <span class="difficulty-label">Sværhedsgrad:</span>
@@ -83,7 +86,7 @@
 
             <!-- Lock controls -->
             <div class="lock-controls" id="lockControls">
-                <div class="lock-option">
+                <div class="lock-option" id="lockOption1">
                     <input type="checkbox" id="lockNum1">
                     <label for="lockNum1">Lås tal 1:</label>
                     <input type="number" id="lockValue1" min="1" max="10" value="7" disabled>
@@ -168,6 +171,7 @@
                 <button class="lb-tab active" data-tab="time" onclick="showLeaderboardTab('time')">⏱️ Tidsudfordring</button>
                 <button class="lb-tab" data-tab="daily" onclick="showLeaderboardTab('daily')">📅 Daglig</button>
             </div>
+            <div class="leaderboard-caption" id="leaderboardCaption"></div>
             <div class="leaderboard-list" id="leaderboardList">
                 <div class="leaderboard-loading">Henter...</div>
             </div>
@@ -190,8 +194,8 @@
             <h2>👤 Spiller</h2>
             <div id="playerList" class="player-list"></div>
             <div class="player-new-section">
-                <input type="text" id="playerNameInput" class="name-input" placeholder="Nyt navn..." maxlength="20">
-                <button class="modal-close" onclick="savePlayerName()">Opret / Skift</button>
+                <input type="text" id="playerNameInput" class="name-input" placeholder="Skriv dit navn..." maxlength="20">
+                <button class="modal-close" onclick="savePlayerName()">Opret / Find</button>
             </div>
             <div class="player-sync-status" id="syncStatus"></div>
             <button class="modal-close cancel-btn" onclick="document.getElementById('playerModal').classList.remove('show')">Luk</button>

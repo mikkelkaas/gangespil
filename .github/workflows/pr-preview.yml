@@ -45,30 +45,34 @@ jobs:
 
       - name: Deploy preview to server
         uses: appleboy/ssh-action@v1
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:pr-${{ env.PR_NUMBER }}
+          NPM_API_URL: ${{ secrets.NPM_API_URL }}
+          NPM_USER: ${{ secrets.NPM_USER }}
+          NPM_PASSWORD: ${{ secrets.NPM_PASSWORD }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Secrets travel as environment variables, never as script text,
+          # so quotes in a value cannot break or alter the script.
+          envs: IMAGE,CONTAINER_NAME,PREVIEW_DOMAIN,NPM_API_URL,NPM_USER,NPM_PASSWORD
           script: |
+            set -euo pipefail
+            export NPM_USER NPM_PASSWORD
+
             # Generate a fresh NPM API token (they expire after a few days)
             echo "==> Authenticating with NPM..."
-            NPM_TOKEN=$(curl -sf -X POST \
-              -H "Content-Type: application/json" \
-              "${{ secrets.NPM_API_URL }}/api/tokens" \
-              -d '{"identity": "${{ secrets.NPM_USER }}", "secret": "${{ secrets.NPM_PASSWORD }}"}' \
-              | jq -r '.token')
-            if [ -z "$NPM_TOKEN" ] || [ "$NPM_TOKEN" = "null" ]; then
+            NPM_TOKEN=$(jq -n '{identity: env.NPM_USER, secret: env.NPM_PASSWORD}' \
+              | curl -sf -X POST -H "Content-Type: application/json" -d @- "$NPM_API_URL/api/tokens" \
+              | jq -r '.token // empty')
+            if [ -z "$NPM_TOKEN" ]; then
               echo "ERROR: Failed to get NPM token" >&2
               exit 1
             fi
             echo "==> NPM authentication successful"
 
-            /opt/pr-preview/deploy.sh \
-              "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:pr-${{ env.PR_NUMBER }}" \
-              "${{ env.CONTAINER_NAME }}" \
-              "${{ env.PREVIEW_DOMAIN }}" \
-              "${{ secrets.NPM_API_URL }}" \
-              "$NPM_TOKEN"
+            /opt/pr-preview/deploy.sh "$IMAGE" "$CONTAINER_NAME" "$PREVIEW_DOMAIN" "$NPM_API_URL" "$NPM_TOKEN"
 
       - name: Comment PR with preview URL
         uses: marocchino/sticky-pull-request-comment@v2
@@ -84,24 +88,26 @@ jobs:
     steps:
       - name: Tear down preview on server
         uses: appleboy/ssh-action@v1
+        env:
+          NPM_API_URL: ${{ secrets.NPM_API_URL }}
+          NPM_USER: ${{ secrets.NPM_USER }}
+          NPM_PASSWORD: ${{ secrets.NPM_PASSWORD }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
+          envs: CONTAINER_NAME,PREVIEW_DOMAIN,NPM_API_URL,NPM_USER,NPM_PASSWORD
           script: |
+            set -euo pipefail
+            export NPM_USER NPM_PASSWORD
+
             # Generate a fresh NPM API token (they expire after a few days)
-            NPM_TOKEN=$(curl -sf -X POST \
-              -H "Content-Type: application/json" \
-              "${{ secrets.NPM_API_URL }}/api/tokens" \
-              -d '{"identity": "${{ secrets.NPM_USER }}", "secret": "${{ secrets.NPM_PASSWORD }}"}' \
-              | jq -r '.token')
-            if [ -z "$NPM_TOKEN" ] || [ "$NPM_TOKEN" = "null" ]; then
+            NPM_TOKEN=$(jq -n '{identity: env.NPM_USER, secret: env.NPM_PASSWORD}' \
+              | curl -sf -X POST -H "Content-Type: application/json" -d @- "$NPM_API_URL/api/tokens" \
+              | jq -r '.token // empty')
+            if [ -z "$NPM_TOKEN" ]; then
               echo "ERROR: Failed to get NPM token" >&2
               exit 1
             fi
 
-            /opt/pr-preview/teardown.sh \
-              "${{ env.CONTAINER_NAME }}" \
-              "${{ env.PREVIEW_DOMAIN }}" \
-              "${{ secrets.NPM_API_URL }}" \
-              "$NPM_TOKEN"
+            /opt/pr-preview/teardown.sh "$CONTAINER_NAME" "$PREVIEW_DOMAIN" "$NPM_API_URL" "$NPM_TOKEN"
