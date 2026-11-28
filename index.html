@@ -7,15 +7,44 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+    <!-- Top bar -->
+    <div class="top-bar">
+        <div class="player-info" onclick="editPlayerName()">
+            <span class="player-avatar" id="playerAvatar">🧒</span>
+            <span id="playerNameDisplay">Gæst</span>
+        </div>
+        <div class="top-bar-actions">
+            <button class="icon-btn" id="soundBtn" onclick="toggleSound()" title="Lyd til/fra">🔊</button>
+            <button class="icon-btn" onclick="showThemeSelector()" title="Skift tema">🎨</button>
+            <button class="icon-btn" onclick="showAchievements()" title="Præstationer">🏆</button>
+            <button class="icon-btn" onclick="showLeaderboard()" title="Rangliste">📊</button>
+            <button class="icon-btn" onclick="showParentDashboard()" title="Forældre">👨‍👩‍👧</button>
+        </div>
+    </div>
+
     <div class="container">
         <h1 id="gameTitle">🧮 Gangetabel-spil 🧮</h1>
 
-        <div class="mode-selector">
+        <!-- Mode selector -->
+        <div class="mode-selector" id="modeSelector">
             <button class="mode-btn active" data-mode="multiplication" onclick="switchMode('multiplication')">✖️ Gangespil</button>
             <button class="mode-btn" data-mode="addition" onclick="switchMode('addition')">➕ Plusspil</button>
             <button class="mode-btn" data-mode="subtraction" onclick="switchMode('subtraction')">➖ Minusspil</button>
+            <button class="mode-btn" data-mode="division" onclick="switchMode('division')">➗ Divisionsspil</button>
+            <button class="mode-btn" data-mode="mixed" onclick="switchMode('mixed')">🎲 Blandet</button>
         </div>
 
+        <!-- Special modes -->
+        <div class="special-modes" id="specialModes">
+            <button class="special-btn" onclick="startTimeChallenge()">⏱️ Tidsudfordring</button>
+            <button class="special-btn" onclick="startDailyChallenge()">📅 Daglig udfordring</button>
+            <button class="special-btn" onclick="startDuel()">⚔️ Duel</button>
+        </div>
+
+        <!-- Leave a special mode (shown only while one is running) -->
+        <button class="special-btn exit-special-btn" id="exitSpecialBtn" onclick="exitSpecialMode()" style="display: none;">✖ Afslut</button>
+
+        <!-- Difficulty selector -->
         <div class="difficulty-selector" id="difficultySelector" style="display: none;">
             <span class="difficulty-label">Sværhedsgrad:</span>
             <button class="diff-btn active" data-level="1" onclick="setDifficulty(1)">🖐️ Nem (til 10)</button>
@@ -25,8 +54,39 @@
         </div>
 
         <div class="game-area">
+            <!-- Streak display -->
+            <div class="streak-display" id="streakDisplay">
+                <span class="streak-fire" id="streakFire"></span>
+                <span class="streak-label">Stribe:</span>
+                <span class="streak-count" id="streakCount">0</span>
+                <span class="streak-best">Bedste: <span id="bestStreakCount">0</span></span>
+            </div>
+
+            <!-- Timer bar (hidden by default) -->
+            <div class="timer-bar" id="timerBar" style="display: none;">
+                <div class="timer-text">⏱️ <span id="timerSeconds">60</span>s</div>
+                <div class="timer-progress">
+                    <div class="timer-fill" id="timerFill"></div>
+                </div>
+            </div>
+
+            <!-- Duel scoreboard (hidden by default) -->
+            <div class="duel-scoreboard" id="duelScoreboard" style="display: none;">
+                <div class="duel-player active" id="duelPlayer1">
+                    <span class="duel-name" id="duelName1">Spiller 1</span>
+                    <span class="duel-score" id="duelScore1">0</span>
+                </div>
+                <div class="duel-vs">VS</div>
+                <div class="duel-player" id="duelPlayer2">
+                    <span class="duel-name" id="duelName2">Spiller 2</span>
+                    <span class="duel-score" id="duelScore2">0</span>
+                </div>
+                <div class="duel-round">Runde <span id="duelRound">1</span>/10</div>
+            </div>
+
+            <!-- Lock controls -->
             <div class="lock-controls" id="lockControls">
-                <div class="lock-option">
+                <div class="lock-option" id="lockOption1">
                     <input type="checkbox" id="lockNum1">
                     <label for="lockNum1">Lås tal 1:</label>
                     <input type="number" id="lockValue1" min="1" max="10" value="7" disabled>
@@ -38,18 +98,22 @@
                 </div>
             </div>
 
-            <div class="score">
+            <!-- Score -->
+            <div class="score" id="scoreSection">
                 Rigtige: <span id="correct">0</span> | Forkerte: <span id="wrong">0</span>
             </div>
 
+            <!-- Stars -->
             <div class="stars-container" id="starsContainer">
-                <div style="color: #001858; font-weight: bold; font-size: 1.2rem;">Stjerner:</div>
+                <div class="stars-label">Stjerner:</div>
             </div>
 
-            <div class="reset-button">
+            <!-- Reset -->
+            <div class="reset-button" id="resetSection">
                 <button onclick="resetProgress()">nulstil score</button>
             </div>
 
+            <!-- Question -->
             <div class="question">
                 <div class="numbers">
                     <span id="num1">5</span> <span id="operator">×</span> <span id="num2">7</span> <span id="questionSuffix">= ?</span>
@@ -60,6 +124,7 @@
                 </div>
             </div>
 
+            <!-- Helper tables -->
             <div class="toggle-tables" id="toggleTablesSection">
                 <button onclick="toggleTables()">Skjul/Vis Hjælpetabeller</button>
             </div>
@@ -71,11 +136,134 @@
         </div>
     </div>
 
+    <!-- Feedback modal -->
     <div class="modal" id="feedbackModal">
         <div class="modal-content" id="modalContent">
             <img id="modalImage" class="modal-image" src="" alt="">
             <div class="modal-message" id="modalMessage"></div>
             <button class="modal-close" onclick="closeModal()">Fortsæt!</button>
+        </div>
+    </div>
+
+    <!-- Achievement toast -->
+    <div class="achievement-toast" id="achievementToast">
+        <span class="achievement-toast-icon" id="achievementToastIcon"></span>
+        <div class="achievement-toast-text">
+            <div class="achievement-toast-title" id="achievementToastTitle"></div>
+            <div class="achievement-toast-desc" id="achievementToastDesc"></div>
+        </div>
+    </div>
+
+    <!-- Achievement gallery modal -->
+    <div class="modal" id="achievementModal">
+        <div class="modal-content gallery-content">
+            <h2>🏆 Præstationer</h2>
+            <div class="achievement-grid" id="achievementGrid"></div>
+            <button class="modal-close" onclick="document.getElementById('achievementModal').classList.remove('show')">Luk</button>
+        </div>
+    </div>
+
+    <!-- Leaderboard modal -->
+    <div class="modal" id="leaderboardModal">
+        <div class="modal-content leaderboard-content">
+            <h2>📊 Rangliste</h2>
+            <div class="leaderboard-tabs">
+                <button class="lb-tab active" data-tab="time" onclick="showLeaderboardTab('time')">⏱️ Tidsudfordring</button>
+                <button class="lb-tab" data-tab="daily" onclick="showLeaderboardTab('daily')">📅 Daglig</button>
+            </div>
+            <div class="leaderboard-caption" id="leaderboardCaption"></div>
+            <div class="leaderboard-list" id="leaderboardList">
+                <div class="leaderboard-loading">Henter...</div>
+            </div>
+            <button class="modal-close" onclick="document.getElementById('leaderboardModal').classList.remove('show')">Luk</button>
+        </div>
+    </div>
+
+    <!-- Theme selector modal -->
+    <div class="modal" id="themeModal">
+        <div class="modal-content theme-content">
+            <h2>🎨 Vælg tema</h2>
+            <div class="theme-grid" id="themeGrid"></div>
+            <button class="modal-close" onclick="document.getElementById('themeModal').classList.remove('show')">Luk</button>
+        </div>
+    </div>
+
+    <!-- Player name modal -->
+    <div class="modal" id="playerModal">
+        <div class="modal-content player-content">
+            <h2>👤 Spiller</h2>
+            <div id="playerList" class="player-list"></div>
+            <div class="player-new-section">
+                <input type="text" id="playerNameInput" class="name-input" placeholder="Skriv dit navn..." maxlength="20">
+                <button class="modal-close" onclick="savePlayerName()">Opret / Find</button>
+            </div>
+            <div class="player-sync-status" id="syncStatus"></div>
+            <button class="modal-close cancel-btn" onclick="document.getElementById('playerModal').classList.remove('show')">Luk</button>
+        </div>
+    </div>
+
+    <!-- Time challenge results modal -->
+    <div class="modal" id="timeResultModal">
+        <div class="modal-content time-result-content">
+            <h2>⏱️ Tid er gået!</h2>
+            <div class="time-result-score">
+                <div class="time-result-number" id="timeResultScore">0</div>
+                <div class="time-result-label">rigtige svar</div>
+            </div>
+            <div class="time-result-best" id="timeResultBest"></div>
+            <button class="modal-close" onclick="closeTimeResultModal()">Spil igen</button>
+            <button class="modal-close cancel-btn" onclick="exitSpecialMode()">Tilbage</button>
+        </div>
+    </div>
+
+    <!-- Duel setup modal -->
+    <div class="modal" id="duelSetupModal">
+        <div class="modal-content duel-setup-content">
+            <h2>⚔️ Duel - 10 runder!</h2>
+            <p class="duel-setup-desc">Skriv navne for begge spillere:</p>
+            <div class="duel-name-inputs">
+                <input type="text" id="duelNameInput1" class="name-input" placeholder="Spiller 1" maxlength="15">
+                <span class="duel-name-vs">VS</span>
+                <input type="text" id="duelNameInput2" class="name-input" placeholder="Spiller 2" maxlength="15">
+            </div>
+            <button class="modal-close" onclick="beginDuel()">Start duel!</button>
+            <button class="modal-close cancel-btn" onclick="document.getElementById('duelSetupModal').classList.remove('show')">Annuller</button>
+        </div>
+    </div>
+
+    <!-- Duel turn transition modal -->
+    <div class="modal" id="duelTurnModal">
+        <div class="modal-content duel-turn-content">
+            <h2 id="duelTurnTitle">🎮</h2>
+            <p id="duelTurnMessage">Giv telefonen videre!</p>
+            <button class="modal-close" onclick="continueDuelTurn()">Klar!</button>
+        </div>
+    </div>
+
+    <!-- Duel results modal -->
+    <div class="modal" id="duelResultModal">
+        <div class="modal-content duel-result-content">
+            <h2>⚔️ Duel slut!</h2>
+            <div id="duelFinalScores"></div>
+            <button class="modal-close" onclick="exitSpecialMode()">Tilbage</button>
+        </div>
+    </div>
+
+    <!-- Daily challenge results modal -->
+    <div class="modal" id="dailyResultModal">
+        <div class="modal-content daily-result-content">
+            <h2>📅 Daglig udfordring - resultat</h2>
+            <div id="dailyResultContent"></div>
+            <button class="modal-close" onclick="exitSpecialMode()">Tilbage</button>
+        </div>
+    </div>
+
+    <!-- Parent dashboard modal -->
+    <div class="modal" id="parentModal">
+        <div class="modal-content parent-content">
+            <h2>👨‍👩‍👧 Forældre-oversigt</h2>
+            <div id="parentDashboard"></div>
+            <button class="modal-close" onclick="document.getElementById('parentModal').classList.remove('show')">Luk</button>
         </div>
     </div>
 
